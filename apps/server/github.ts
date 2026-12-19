@@ -1,3 +1,4 @@
+import { approvedMember } from "../../packages/database/admissions.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
 import { transaction, type DB } from "../../packages/database/db.ts";
@@ -90,11 +91,33 @@ export async function administer(
   ensure(app, "FORBIDDEN");
   const remote = client(app.config, app.send);
   if (c.op === "sync_github_app") {
-    const link = await local((db) => lookup(db, c.body.linkId));
+    const authorizedLink = async (db: DB, id: string) => {
+      const link = await lookup(db, id);
+      ensure(
+        await db.one(
+          `SELECT 1 FROM github_projects g JOIN github_users u ON u.user_id=? AND u.active=1
+        JOIN members m ON m.user_id=u.user_id AND m.project_id=g.project_id
+        ${approvedMember} WHERE hp.expires>? AND m.role IN ('admin','owner') AND u.github_id=?
+        AND g.project_id=? AND g.app_id=? AND g.installation_id=? AND g.account_id=? AND g.repo_id=? AND g.repo=?`,
+          link.owner_id,
+          clock(),
+          link.github_user,
+          p,
+          link.app_id,
+          link.installation_id,
+          link.account_id,
+          link.repo_id,
+          link.repo,
+        ),
+        "FORBIDDEN",
+      );
+      return link;
+    };
+    const link = await local((db) => authorizedLink(db, c.body.linkId));
     const read = await remote.access(link);
     const { facts, heads } = await history(read, link, c.body.pr);
     return local(async (db, a) => {
-      const current = await lookup(db, link.id);
+      const current = await authorizedLink(db, link.id);
       // Discard the whole snapshot if a live delivery arrived during the REST reads.
       ensure(current.revision === link.revision, "CONFLICT");
       for (const sha of heads)
@@ -138,7 +161,7 @@ export async function administer(
       return start;
     });
   // Burn the state before contacting GitHub, even if the exchange fails.
-  const expiry = await local(async (db, a) => {
+  const { expiry, expected } = await local(async (db, a) => {
     await available(db);
     const state = await db.one<{ expires: number }>(
       `SELECT expires FROM github_app_states
@@ -150,9 +173,18 @@ export async function administer(
     );
     ensure(state && state.expires > a.now, "FORBIDDEN");
     await db.run("DELETE FROM github_app_states WHERE nonce=?", digest(c.body.state));
-    return state.expires;
+    const expected = await db.one<Pick<Link, "installation_id" | "repo_id" | "account_id" | "github_user">>(
+      `SELECT g.installation_id,g.repo_id,g.account_id,u.github_id github_user FROM github_projects g
+       JOIN github_users u ON u.user_id=? WHERE g.project_id=? AND g.app_id=? AND g.repo=?`,
+      a.userId,
+      p,
+      app.config.appId,
+      repo,
+    );
+    ensure(expected, "FORBIDDEN");
+    return { expiry: state.expires, expected };
   });
-  const identity = await remote.authorize(repo, c.body.code, c.body.state);
+  const identity = await remote.authorize(repo, c.body.code, c.body.state, expected);
   return local(async (db, a) => {
     ensure(expiry > a.now, "FORBIDDEN");
     ensure(

@@ -51,7 +51,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
           if (!data.code) throw Error();
           onAuthenticated(await callV1("finish_github_login", { state, binding, code: data.code }));
         } catch {
-          setMessage("登录未完成，请重新在 GitHub 授权。");
+          setMessage("登录未完成，请核对本站邀请和 GitHub 账号后重新授权。");
         } finally {
           setBusy(false);
         }
@@ -77,7 +77,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
         </Badge>
         <Title2 as="h1">登录同契</Title2>
         <Body1>
-          使用 GitHub 账号查看任务、会话和协作记录。首次登录会自动加入已安装同契且你拥有分诊或更高权限的仓库。
+          本站仅限受邀成员。使用自己的 GitHub 账号登录，访问已获本站批准且你具有分诊或更高权限的仓库。
         </Body1>
         {message && <Body1 role="status">{message}</Body1>}
         <Button appearance="primary" size="large" disabled={busy} onClick={() => void login()}>

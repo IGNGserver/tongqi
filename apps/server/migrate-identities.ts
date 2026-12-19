@@ -47,17 +47,20 @@ export async function prebind(pool: Pool, input: unknown) {
         projectId,
       );
       ensure(repos.length === 1, "CONFLICT");
-      const prior = await db.one<{ project_id: string; repo_id: number; account_id: number; app_id: number }>(
-        "SELECT * FROM github_projects WHERE project_id=? OR repo_id=? FOR UPDATE",
-        projectId,
-        repoId,
-      );
+      const prior = await db.one<{
+        project_id: string;
+        repo_id: number;
+        account_id: number;
+        app_id: number;
+        installation_id: number;
+      }>("SELECT * FROM github_projects WHERE project_id=? OR repo_id=? FOR UPDATE", projectId, repoId);
       if (prior) {
         ensure(
           prior.project_id === projectId &&
             prior.repo_id === repoId &&
             prior.account_id === accountId &&
-            prior.app_id === appId,
+            prior.app_id === appId &&
+            prior.installation_id === installationId,
           "CONFLICT",
         );
         continue;

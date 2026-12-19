@@ -1,3 +1,4 @@
+import { approvedMember } from "../database/admissions.ts";
 import { freshness } from "./directory.ts";
 import type { Pool } from "mysql2/promise";
 import type { IncomingHttpHeaders } from "node:http";
@@ -43,12 +44,25 @@ export async function appDelivery(
   const {
     installation: { id },
   } = verified(installation, raw);
-  let links = await transaction(pool, (db) =>
-    db.rows<Link>("SELECT * FROM github_app_links WHERE app_id=? AND installation_id=?", c.appId, id),
-  );
   const { repository: r } = verified(source, raw);
-  links = links.filter(
-    (l) => l.repo_id === r.id && l.account_id === r.owner.id && l.repo === r.full_name.toLowerCase(),
+  const links = await transaction(pool, (db) =>
+    db.rows<Link>(
+      `SELECT l.* FROM github_app_links l JOIN github_projects g ON g.project_id=l.project_id
+      JOIN github_users u ON u.user_id=l.owner_id AND u.active=1
+      JOIN members m ON m.user_id=u.user_id AND m.project_id=g.project_id
+      ${approvedMember}
+      WHERE g.app_id=? AND g.installation_id=? AND g.repo_id=? AND g.account_id=? AND g.repo=?
+      AND l.app_id=g.app_id AND l.installation_id=g.installation_id AND l.repo_id=g.repo_id
+      AND l.account_id=g.account_id AND l.repo=g.repo AND l.github_user=u.github_id
+      AND m.role IN ('admin','owner') AND hp.expires>? AND g.status='active' AND g.checked_at>0 AND g.checked_at>?`,
+      c.appId,
+      id,
+      r.id,
+      r.owner.id,
+      r.full_name.toLowerCase(),
+      clock(),
+      clock() - freshness,
+    ),
   );
   if (!links.length) return { ok: true };
   if (event === "pull_request") {
@@ -72,8 +86,11 @@ export async function appDelivery(
           return;
         if (
           !(await db.one(
-            `SELECT repo_id FROM github_projects WHERE project_id=? AND repo_id=?
-          AND account_id=? AND installation_id=? AND repo=? AND status='active' AND checked_at>?`,
+            `SELECT g.repo_id FROM github_projects g JOIN github_users u ON u.user_id=? AND u.active=1
+          ${approvedMember} WHERE hp.expires>? AND g.project_id=? AND g.repo_id=?
+          AND g.account_id=? AND g.installation_id=? AND g.repo=? AND g.status='active' AND g.checked_at>0 AND g.checked_at>?`,
+            link.owner_id,
+            clock(),
             link.project_id,
             link.repo_id,
             link.account_id,

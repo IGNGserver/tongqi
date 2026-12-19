@@ -67,8 +67,9 @@ export async function githubFlow(pool: Pool) {
     if (path === "/user") return Response.json(person);
     if (path === "/app/installation-requests")
       return Response.json([
-        { id: 1, account: { login: "pending-org" }, requester: { id: 72 } },
-        { id: 2, account: { login: "other-org" }, requester: { id: 178 } },
+        { id: 1, account: { id: 123, login: "pending-org" }, requester: { id: 72 } },
+        { id: 2, account: { id: 123, login: "other-org" }, requester: { id: 178 } },
+        { id: 3, account: { id: 456, login: "outside" }, requester: { id: 72 } },
       ]);
     if (path === "/app") return Response.json({ id: config.appId, slug: config.slug, permissions });
     if (path === "/app/installations")
@@ -81,15 +82,21 @@ export async function githubFlow(pool: Pool) {
             }))
           : [install],
       );
-    if (path === "/app/installations/19/access_tokens") {
-      assert.deepEqual(JSON.parse(String(options.body)), { permissions: { metadata: "read" } });
+    if (path === "/app/installations/" + install.id) return Response.json(install);
+    if (path === "/app/installations/" + install.id + "/access_tokens") {
+      const request = JSON.parse(String(options.body));
+      assert.deepEqual(request.permissions, { metadata: "read" });
+      if (request.repository_ids) assert.deepEqual(request.repository_ids, [repo.id]);
       return Response.json({
         token: randomUUID(),
         permissions: { metadata: "read" },
         expires_at: new Date(Date.now() + 3600000).toISOString(),
       });
     }
-    if (path === "/installation/repositories")
+    if (
+      path === "/installation/repositories" ||
+      path === "/user/installations/" + install.id + "/repositories"
+    )
       return Response.json({
         total_count: selected ? 1 : 0,
         repositories: selected ? [repo] : [],
@@ -179,9 +186,14 @@ export async function githubFlow(pool: Pool) {
   );
   assert.equal(exchanges, 0);
   await event("installation", { action: "created", installation: install });
+  const operator = await login(77, "lead");
+  const permit = { ownerId: 123, installationId: 19, repoId: 171 };
+  for (const githubId of [77, 72, 78])
+    await call("set_hub_user", { ownerId: 123, githubId, allow: true }, operator.token);
+  await call("set_hub_repository", { ...permit, allow: true }, operator.token);
   const user = await login(72, "tester");
   assert.notEqual(user.userId, legacy);
-  assert.equal(exchanges, 1);
+  assert.equal(exchanges, 2);
   const status = await call("github_status", {}, user.token);
   assert.equal(status.admin, false);
   assert.deepEqual(status.pending, ["pending-org"]);
@@ -213,6 +225,8 @@ export async function githubFlow(pool: Pool) {
   const panel = await call("open_session", device, admin.token);
   await call("github_status", {}, agent.token, 403);
   await call("issue_cli_code", {}, session.token, 403);
+  await call("list_hub_admissions", {}, panel.token, 403);
+  await call("set_hub_repository", { ...permit, allow: false }, agent.token, 403);
   await call("add_repo", { ...write(), repo: "group/other" }, admin.token, 403);
   const rpc = (token: string, method = "tools/list") =>
     post("/mcp", { jsonrpc: "2.0", id: 1, method, params: { name: "get_context", arguments: p } }, token);
@@ -288,6 +302,7 @@ export async function githubFlow(pool: Pool) {
   assert.equal(await closed.promise, 4403);
   await call("get_context", p, user.token, 403);
   await call("get_updates", { ...p, after: 0 }, user.token, 403);
+  await call("get_context", p, cli.token, 403);
   await call("open_session", device, agent.token, 401);
   assert.equal((await rpc(session.token)).status, 401);
   assert.equal((await rpc(session.token, "tools/call")).status, 401);
@@ -320,23 +335,45 @@ export async function githubFlow(pool: Pool) {
   await call("get_context", p, user.token, 403);
   await event("installation", { action: "unsuspend", installation: install });
   assert.equal((await context()).tasks.length, 4);
+  const replacement = await call("issue_agent", device, cli.token);
+  const automated = await call("open_session", device, replacement.token);
+  assert.equal((await rpc(automated.token)).status, 200);
+  const pending = await call("issue_cli_code", {}, user.token);
+  await call("set_hub_user", { ownerId: 123, githubId: 72, allow: false }, admin.token);
+  await call("redeem_cli_code", pending, "", 401);
+  await call("list_projects", {}, cli.token, 401);
+  await call("open_session", device, replacement.token, 401);
+  await call("get_context", p, user.token, 401);
+  assert.equal((await rpc(automated.token)).status, 401);
+  assert.equal((await rpc(automated.token, "tools/call")).status, 401);
+  await call("set_hub_user", { ownerId: 123, githubId: 72, allow: true }, admin.token);
+  const invited = await login(72, "renamed");
+  await call("get_context", p, invited.token);
+  await call("heartbeat", p, automated.token, 401);
   selected = false;
   await synchronize(pool, integration, clock);
   assert.deepEqual(await list(admin.token), []);
   selected = true;
+  const oldInstall = structuredClone(install);
+  install.id = 20;
   repo.owner.id = install.account.id = 321;
   repo.full_name = "next/renamed";
-  await event("repository", { action: "transferred", installation: install, repository: repo });
+  await event("repository", { action: "transferred", installation: oldInstall, repository: repo });
   await synchronize(pool, integration, clock);
   await synchronize(pool, integration, clock);
   await call("get_context", p, admin.token, 403);
   const transfer = { repoId: 171, ownerId: 321 };
   assert.deepEqual((await call("github_status", {}, admin.token)).transfers, [transfer]);
-  await call("confirm_github_transfer", transfer, user.token, 403);
+  await call("confirm_github_transfer", transfer, invited.token, 403);
+  await call("confirm_github_transfer", transfer, admin.token, 409);
+  await call("set_hub_repository", { ...permit, allow: false }, admin.token);
+  await call("set_hub_repository", { ...permit, installationId: 20, ownerId: 321, allow: true }, admin.token);
+  await call("set_hub_user", { githubId: 77, ownerId: 321, allow: true }, admin.token);
+  await login(77, "lead");
   await call("confirm_github_transfer", transfer, admin.token);
   assert.equal((await context()).tasks.length, 4);
   await event("github_app_authorization", { action: "revoked", sender: { id: 72 } });
-  await call("list_projects", {}, user.token, 401);
+  await call("list_projects", {}, invited.token, 401);
   await event("installation", { action: "deleted", installation: install });
   await call("get_context", p, admin.token, 403);
   assert.ok(

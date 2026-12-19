@@ -462,6 +462,11 @@ test("live delivery wins over in-flight REST results, removal and admin downgrad
   await slow;
   const list = async () => (await call("list_github_apps", owner.token, p)).links;
   assert.equal((await list())[0].pulls[0].state, "open");
+  await role("developer");
+  assert.deepEqual(await list(), []);
+  await role("admin");
+  const renewed = await attach();
+  assert.notEqual(renewed.linkId,linkId);
   assert.equal(
     await hook("installation_repositories", {
       installation,
@@ -471,10 +476,9 @@ test("live delivery wins over in-flight REST results, removal and admin downgrad
     200,
   );
   await call("list_github_apps",owner.token,p,403);
-  await db.pool.execute("UPDATE github_projects SET status='active',checked_at=? WHERE project_id=?",[now,p.projectId]);
-  assert.equal((await list())[0].linkId,linkId);
-  await role("developer");
-  assert.equal((await list()).length, 0);
+  const [removed] = await db.pool.execute("SELECT id FROM github_app_links WHERE id=?", [renewed.linkId]);
+  assert.deepEqual(removed, []);
+  await call("get_context",a.session.token,p,401);
 });
 
 if (process.env.TONGQI_APP_BROWSER === "1") {

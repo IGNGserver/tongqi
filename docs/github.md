@@ -1,12 +1,14 @@
 # GitHub 仓库事件与补同步
 
+> 迁移 006 起，先完成[本站准入、安装及个人授权](github-login.md)。下文手动登记仓库和重复绑定同一仓库的旧流程已停用。PR 连接与独立 Webhook 均不能创建项目、授予成员权限或替代目录对账。
+
 同一项目的同一仓库可选 GitHub App 或独立仓库 Webhook。切换前先撤销原连接。仓库名相同的另一个项目必须单独连接。只有项目 owner/admin 的用户登录能操作，Agent、会话和 MCP 均无此权限。接口见 [v1 管理操作](v1.md#可选管理接口)。
 
 ## GitHub App 配置
 
 App 默认关闭。以下配置仅用于另行授权的隔离验收环境。不要将开发机、管理端口或 MySQL 暴露给外网。
 
-1. 由测试环境管理员准备专用 GitHub.com App。仓库权限严格限定为 Metadata、Pull requests、Checks、Commit statuses、Actions 五项只读。不申请其他权限。订阅 pull_request、check_run、status、workflow_run，保留安装和用户授权生命周期事件。使用 JSON Webhook，地址为专用 HTTPS 站点的 `/hooks/github/app`。参见 [GitHub 事件说明](https://docs.github.com/en/webhooks/webhook-events-and-payloads)。
+1. 由测试环境管理员准备专用 GitHub.com App。仓库权限严格限定为 Metadata、Pull requests、Checks、Commit statuses、Actions 五项只读。组织事件还可申请 Members 只读。订阅 pull_request、check_run、status、workflow_run，保留安装和用户授权生命周期事件。使用 JSON Webhook，地址为专用 HTTPS 站点的 `/hooks/github/app`。参见 [GitHub 事件说明](https://docs.github.com/en/webhooks/webhook-events-and-payloads)。
 2. App 的用户授权回调为 Web 同源 HTTPS 地址加 `/github/callback`，无尾斜杠、参数或片段。安装与用户授权分开，关闭安装期间自动请求用户授权，留空 Setup URL。网关保留 Host、Origin、WebSocket Upgrade、签名头和原始正文，仅 Webhook 接收路径需由 GitHub 访问。限制面板与回调页仅供测试人员使用。关闭请求目标和查询串、头、正文、响应、追踪及录屏记录。不得把私有地址、身份数据、载荷或凭据写入日志、代码和验收附件。
 3. 在构建目录外由密钥管理器提供 JSON 文件，限制读取权限，确保容器内的 node 用户可只读。所有值为字符串。键为 `TONGQI_GH_APP_ID`（十进制）、`TONGQI_GH_SLUG`（小写）、`TONGQI_GH_CLIENT_ID`、`TONGQI_GH_CLIENT_SECRET`、`TONGQI_GH_PRIVATE_KEY`（RSA PEM，至少 2048 位）、`TONGQI_GH_WEBHOOK_SECRET`（独立随机密钥，至少 32 字符，须与 App 一致）和 `TONGQI_GH_CALLBACK`（上一步的完整回调地址）。与独立仓库 Webhook 分开用密钥，不把文件交给 Web。
 4. 按 [README](../README.md) 在空白构建副本中准备独立数据库配置和未占用的环回端口。将环境变量 `TONGQI_GH_CONFIG_FILE` 指向该文件的绝对路径。仅在专用测试主机运行下列命令，保留项目名用于停止同一实例。独立运行核心时用 `TONGQI_GH_CONFIG` 指向文件。指定了无效文件时服务拒绝启动。

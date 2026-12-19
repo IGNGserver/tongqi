@@ -39,6 +39,12 @@ async function main() {
   const github = config();
   const pool = connect(process.env.DATABASE_URL);
   await migrate(pool);
+  // A database belongs to one site. A restarted instance must not serve a
+  // previously approved App's cached projects under another App's credentials.
+  await transaction(pool, async (db) => {
+    if (await db.one("SELECT 1 FROM hub_repositories WHERE app_id<>? LIMIT 1", github?.appId ?? 0))
+      throw Error("GitHub App does not match site approvals");
+  });
   const retention = days("TONGQI_ACTIVITY_DAYS", 0);
   if (!days("TONGQI_LOGIN_DAYS", 7)) throw Error("TONGQI_LOGIN_DAYS must be positive");
   const cleanup = () => transaction(pool, (db) => maintain(db, Date.now(), retention));

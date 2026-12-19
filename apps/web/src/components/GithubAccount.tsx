@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button, Card, Body1, Caption1, Subtitle2 } from "@fluentui/react-components";
+import { HubAdmissions } from "./HubAdmissions";
 import { callV1 } from "@/lib/api";
 import type { Response } from "@/lib/protocol";
 
@@ -48,7 +49,10 @@ export function GithubAccount({ token, reload }: { token: string; reload: () => 
   return (
     <Card style={{ padding: 18, gap: 10, marginBottom: 16 }}>
       <Subtitle2 as="h2">GitHub 仓库与权限{state?.admin ? " · 中枢管理员" : ""}</Subtitle2>
-      <Body1>个人或组织管理员可选择要安装同契的仓库。分诊及以上权限可加入，维护者和管理员可管理项目。</Body1>
+      <Body1>
+        仓库管理者请在 GitHub 仅选择目标仓库，并将归属、安装和仓库数字 ID
+        交给本站管理员审核。普通成员无需安装。
+      </Body1>
       {state && (
         <Caption1>
           GitHub ID {state.githubId} ·{" "}
@@ -57,11 +61,14 @@ export function GithubAccount({ token, reload }: { token: string; reload: () => 
           </a>
         </Caption1>
       )}
+      {state?.admin && <HubAdmissions token={token} reload={reload} />}
       {state?.pending === null && <Body1>暂时无法查询组织审批状态。</Body1>}
       {state?.pending?.map((org) => (
         <Body1 key={org}>等待组织 {org} 管理员批准安装</Body1>
       ))}
-      {state?.stale && <Body1>部分项目已暂停或权限校验已过期。请检查安装并重新同步。</Body1>}
+      {state?.stale && (
+        <Body1>部分项目已暂停或校验已过期。请检查安装并重新同步。个人授权每 8 小时需重新登录验证。</Body1>
+      )}
       {state?.transfers.map((t) => (
         <div key={t.repoId}>
           仓库 ID {t.repoId} 已暂停。确认后，新归属的协作者可访问项目历史。

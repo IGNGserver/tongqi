@@ -1,3 +1,4 @@
+import { approvedMember, trustedIdentity } from "../../packages/database/admissions.ts";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import type { DB } from "../../packages/database/db.ts";
 import type { Context, Request, Session } from "../../packages/protocol/v1.ts";
@@ -53,7 +54,7 @@ export async function identify(db: DB, token: string, now: number, projectId?: s
   const actor = await db.one<Credential>(
     `SELECT c.user_id userId, c.project_id projectId, c.agent_id agentId, c.session_id sessionId,
       g.parent_digest parent,g.expires FROM credentials c JOIN github_users u ON u.user_id=c.user_id AND u.active=1 LEFT JOIN login_grants g ON g.digest=c.digest
-      WHERE c.digest=? AND (c.agent_id IS NOT NULL OR g.expires>?) FOR SHARE`,
+      WHERE ${trustedIdentity} AND c.digest=? AND (c.agent_id IS NOT NULL OR g.expires>?) FOR SHARE`,
     digest(token),
     now,
   );
@@ -76,7 +77,10 @@ export async function authorize(
   );
   const actor = await identify(db, token, clock(), projectId);
   const member = await db.one<{ role: Role }>(
-    "SELECT role FROM members WHERE project_id=? AND user_id=? FOR SHARE",
+    `SELECT m.role FROM members m JOIN github_projects g ON g.project_id=m.project_id
+     JOIN github_users u ON u.user_id=m.user_id ${approvedMember}
+     WHERE hp.expires>? AND m.project_id=? AND m.user_id=? FOR SHARE`,
+    clock(),
     projectId,
     actor.userId,
   );

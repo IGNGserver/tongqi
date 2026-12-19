@@ -1,9 +1,11 @@
+import { trustedIdentity } from "../../packages/database/admissions.ts";
+import { approved, changeAdmission } from "./admissions.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
 import { transaction } from "../../packages/database/db.ts";
 import { ensure } from "../../packages/coordination/errors.ts";
 import { begin, client } from "../../packages/github/client.ts";
-import { freshness, pendingRequests } from "../../packages/github/directory.ts";
+import { freshness, pendingRequests, userRepositories } from "../../packages/github/directory.ts";
 import { digest, grantLogin, securityLog } from "./access.ts";
 import { hubUser, refreshSoon, synchronize } from "./directory.ts";
 import type { Integration } from "./github.ts";
@@ -13,6 +15,9 @@ type IdentityCall = Extract<
   Call,
   {
     op:
+      | "list_hub_admissions"
+      | "set_hub_user"
+      | "set_hub_repository"
       | "start_github_login"
       | "finish_github_login"
       | "github_status"
@@ -24,6 +29,9 @@ type IdentityCall = Extract<
 >;
 export function isIdentityCall(c: Call): c is IdentityCall {
   return [
+    "list_hub_admissions",
+    "set_hub_user",
+    "set_hub_repository",
     "start_github_login",
     "finish_github_login",
     "github_status",
@@ -58,7 +66,7 @@ export async function identity(
   }
   if (c.op === "finish_github_login") {
     const { state, binding, code } = c.body;
-    const expires = await transaction(pool, async (db) => {
+    const { expires, epoch } = await transaction(pool, async (db) => {
       const row = await db.one<{ expires: number }>(
         `SELECT expires FROM github_login_states
         WHERE nonce=? AND binding=? FOR UPDATE`,
@@ -67,13 +75,36 @@ export async function identity(
       );
       ensure(row && row.expires > clock(), "UNAUTHENTICATED");
       await db.run("DELETE FROM github_login_states WHERE nonce=?", digest(state));
-      return row.expires;
+      const policy = await db.one<{ epoch: number }>("SELECT epoch FROM hub_policy WHERE singleton=1");
+      return { expires: row.expires, epoch: policy!.epoch };
     });
-    const person = await client(config, send).login(code, state);
+    const { person, read } = await client(config, send).login(code, state);
+    const permits = await transaction(pool, (db) => approved(db, config.appId, person.id));
+    const verifiedAt = clock();
+    const { granted, checked } = await userRepositories(
+      read,
+      permits,
+      config.appId,
+      client(config, send).appRead,
+    );
     const account = await transaction(pool, async (db) => {
       await db.run("SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE");
       const now = clock();
       ensure(now < expires, "UNAUTHENTICATED");
+      const policy = await db.one<{ epoch: number }>(
+        "SELECT epoch FROM hub_policy WHERE singleton=1 FOR SHARE",
+      );
+      ensure(epoch === policy?.epoch, "CONFLICT");
+      const admin = await db.one<{ github_id: number }>(
+        "SELECT github_id FROM github_hub_admin WHERE singleton=1",
+      );
+      const bootstrap = !admin && config.bootstrapId === person.id;
+      ensure(
+        bootstrap ||
+          admin?.github_id === person.id ||
+          (await db.one("SELECT 1 FROM hub_users WHERE github_id=?", person.id)),
+        "FORBIDDEN",
+      );
       const existing = await db.one<{ user_id: string }>(
         "SELECT user_id FROM github_users WHERE github_id=? FOR UPDATE",
         person.id,
@@ -86,17 +117,33 @@ export async function identity(
       } else {
         await db.run("UPDATE github_users SET login=?,active=1 WHERE github_id=?", person.login, person.id);
       }
-      if (
-        config.bootstrapId === person.id &&
-        !(await db.one("SELECT github_id FROM github_hub_admin WHERE singleton=1"))
-      ) {
+      if (bootstrap) {
         await db.run("INSERT INTO github_hub_admin VALUES (1,?)", person.id);
         await securityLog(db, now, "admin.bootstrap", null, userId, String(person.id));
+      }
+      // An incomplete read cannot renew or invalidate earlier evidence.
+      for (const a of permits) {
+        if (!checked.has(a.installationId)) continue;
+        await db.run(
+          "DELETE FROM hub_proofs WHERE github_id=? AND app_id=? AND repo_id=?",
+          person.id,
+          config.appId,
+          a.repoId,
+        );
+        if (granted.has(a.repoId))
+          await db.run(
+            "INSERT INTO hub_proofs VALUES (?,?,?,?,?)",
+            person.id,
+            a.ownerId,
+            config.appId,
+            a.repoId,
+            verifiedAt + 8 * 3600_000,
+          );
       }
       await securityLog(db, now, "github.login", null, userId, String(person.id));
       return { ...(await grantLogin(db, userId, now)), username: person.login };
     });
-    await refreshSoon(pool, app, clock);
+    await refreshSoon(pool, app, clock, { githubId: person.id });
     return account;
   }
   if (c.op === "redeem_cli_code") {
@@ -107,7 +154,7 @@ export async function identity(
         `SELECT u.user_id userId,u.login username
         FROM github_cli_codes k JOIN credentials c ON c.digest=k.parent_digest
         JOIN login_grants g ON g.digest=c.digest JOIN github_users u ON u.user_id=c.user_id
-        WHERE k.digest=? AND k.expires>? AND g.expires>? AND u.active=1 FOR UPDATE`,
+        WHERE ${trustedIdentity} AND k.digest=? AND k.expires>? AND g.expires>? AND u.active=1 FOR UPDATE`,
         key,
         now,
         now,
@@ -116,6 +163,23 @@ export async function identity(
       await db.run("DELETE FROM github_cli_codes WHERE digest=?", key);
       await securityLog(db, now, "cli.login", null, user.userId, "GitHub");
       return { ...(await grantLogin(db, user.userId, now)), username: user.username };
+    });
+  }
+  if (c.op === "set_hub_repository" || c.op === "set_hub_user" || c.op === "list_hub_admissions") {
+    return transaction(pool, async (db) => {
+      await db.run("SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE");
+      const actor = await hubUser(db, token, clock());
+      ensure(actor.admin, "FORBIDDEN");
+      if (c.op === "list_hub_admissions")
+        return {
+          users: await db.rows(
+            "SELECT github_id githubId,account_id ownerId FROM hub_users ORDER BY account_id,github_id",
+          ),
+          repositories: await approved(db, config.appId),
+        };
+      await db.run("UPDATE hub_policy SET epoch=epoch+1 WHERE singleton=1");
+      await changeAdmission(db, config.appId, actor.userId, c, clock());
+      return { ok: true };
     });
   }
   const actor = await transaction(pool, (db) => hubUser(db, token, clock()));
@@ -133,15 +197,22 @@ export async function identity(
     });
     return { code };
   }
-  if (c.op === "refresh_github") return synchronize(pool, app, clock);
+  if (c.op === "refresh_github")
+    return synchronize(pool, app, clock, undefined, actor.admin ? undefined : { githubId: actor.githubId });
   if (c.op === "confirm_github_transfer") {
     ensure(actor.admin, "FORBIDDEN");
     await synchronize(pool, app, clock, { ...c.body, token });
     return { ok: true };
   }
-  const pending = await pendingRequests(config, send, actor.githubId).catch(() => null);
+  const requests = await pendingRequests(config, send, actor.githubId).catch(() => null);
   return transaction(pool, async (db) => {
     const { admin, githubId } = await hubUser(db, token, clock());
+    const invited = await db.rows<{ account_id: number }>(
+      "SELECT account_id FROM hub_users WHERE github_id=?",
+      githubId,
+    );
+    const owners = new Set(invited.map((r) => r.account_id));
+    const pending = requests?.filter((r) => owners.has(r.id)).map((r) => r.login) ?? null;
     const transfers = admin
       ? await db.rows(
           `SELECT repo_id repoId,pending_owner ownerId FROM github_projects
@@ -151,8 +222,11 @@ export async function identity(
       : [];
     const stale = !!(await db.one(
       `SELECT m.project_id FROM members m JOIN github_projects p ON m.project_id=p.project_id
-      WHERE m.user_id=? AND (p.status<>'active' OR p.checked_at<=?) LIMIT 1`,
+      LEFT JOIN hub_proofs hp ON hp.app_id=p.app_id AND hp.repo_id=p.repo_id AND hp.github_id=?
+      WHERE m.user_id=? AND (hp.expires IS NULL OR hp.expires<=? OR p.status<>'active' OR p.checked_at<=?) LIMIT 1`,
+      actor.githubId,
       actor.userId,
+      clock(),
       clock() - freshness,
     ));
     return {
