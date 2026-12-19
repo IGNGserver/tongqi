@@ -33,7 +33,7 @@ page.on("websocket", (ws) => {
   urls.push(ws.url());
 });
 const testId = randomUUID().slice(0, 8);
-const {admin:owner,dev,other}=acceptanceIdentity("demo/atlas");
+const {admin:owner,dev,other,repository}=acceptanceIdentity("demo/atlas");
 async function call(op, body, token, status = 200) {
   const r = await fetch(origin + "/v1/" + op, {
     method: "POST",
@@ -76,8 +76,8 @@ try {
   const hookURL = await page.getByText(/^http:.*\/hooks\/github\//).innerText();
   assert.ok(hookURL.startsWith(origin + "/hooks/github/"));
   await button("隐藏 Webhook 密钥").click();
-  async function deliver(event, fields) {
-    const body = JSON.stringify({ repository: { full_name: "demo/atlas" }, ...fields });
+  async function deliver(event, fields, status = 200) {
+    const body = JSON.stringify({ repository, ...fields });
     const signature = "sha256=" + createHmac("sha256", hookSecret).update(body).digest("hex");
     const r = await fetch(hookURL, {
       method: "POST",
@@ -89,8 +89,8 @@ try {
         "X-Hub-Signature-256": signature,
       },
     });
-    assert.equal(r.status, 200);
-    assert.ok((await r.json()).applied);
+    assert.equal(r.status, status);
+    if (status === 200) assert.ok((await r.json()).applied);
   }
   const session = await call("open_session", { ...p, ...identity }, agent);
   const mcp = await fetch(origin + "/mcp", {
@@ -123,6 +123,11 @@ try {
   console.info("Browser verified synced membership and issued an agent, opened session and created bound task");
   const sha = "a".repeat(40);
   const pr = { head: { ref: "feat/list", sha, repo: { full_name: "demo/atlas" } }, base: { ref: "main" } };
+  await deliver("pull_request", {
+    repository: { full_name: repository.full_name },
+    number: 18,
+    pull_request: { ...pr, updated_at: new Date().toISOString(), state: "open", merged: false },
+  }, 403);
   await deliver("pull_request", {
     number: 18,
     pull_request: { ...pr, updated_at: new Date().toISOString(), state: "open", merged: false },
