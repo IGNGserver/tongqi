@@ -29,6 +29,8 @@ services:
       TONGQI_LOGIN_DAYS: ${TONGQI_LOGIN_DAYS:-7}
       TONGQI_ACTIVITY_DAYS: ${TONGQI_ACTIVITY_DAYS:-0}
       TONGQI_HOOK_KEY: ${TONGQI_HOOK_KEY:-}
+      TONGQI_SETUP_TOKEN: ${TONGQI_SETUP_TOKEN:-}
+      TONGQI_SETUP_KEY: ${TONGQI_SETUP_KEY:-}
       DATABASE_URL: mysql://tongqi:${TONGQI_DB_PASSWORD}@localhost/tongqi
       MYSQL_SOCKET: /var/run/mysqld/mysqld.sock
     volumes:

@@ -1,4 +1,4 @@
-import {randomBytes} from "node:crypto";
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
@@ -169,21 +169,24 @@ function attachWsProxy(server, nextUpgradeHandler) {
 }
 
 // Do not pass an OAuth query string through the Next router, telemetry or request logs.
-function callback(res) {
-  const nonce=randomBytes(16).toString("base64");
-  res.writeHead(200,{
-    "Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer",
-    "Content-Security-Policy":`default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`
+function callback(res, manifest) {
+  const nonce = randomBytes(16).toString("base64");
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`
   });
   res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>同契</title>
-  <p>请返回同契原标签页查看登录或连接结果。可以关闭此页。</p>
+  <p>请返回同契原标签页查看${manifest ? "应用注册" : "登录或连接"}结果。可以关闭此页。</p>
   <script nonce="${nonce}">
-  const query=new URLSearchParams(location.search);
-  history.replaceState(null,"","/github/callback");
-  const state=query.get("state");
-  if(/^[A-Za-z0-9_-]{43}$/.test(state)){
-    const channel=new BroadcastChannel("tongqi.github."+state);
-    channel.postMessage({state,code:query.get("error")?null:query.get("code")});
+  const query = new URLSearchParams(location.search);
+  history.replaceState(null, "", location.pathname);
+  const state = query.get("state");
+  if (query.getAll("state").length === 1 && /^[A-Za-z0-9_-]{43}$/.test(state)) {
+    const channel = new BroadcastChannel("tongqi.github." + state);
+    const code = !query.has("error") && query.getAll("code").length === 1 ? query.get("code") : null;
+    channel.postMessage({ state, code });
     channel.close();
   }
   </script></html>`);
@@ -197,7 +200,8 @@ async function main() {
 
   const server = http.createServer((req, res) => {
     const parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-    if (parsedUrl.pathname === "/github/callback") return callback(res);
+    if (parsedUrl.pathname === "/github/callback" || parsedUrl.pathname === "/github/manifest")
+      return callback(res, parsedUrl.pathname === "/github/manifest");
     if (isProxiedHttpPath(parsedUrl.pathname)) {
       proxyHttpRequest(req, res, parsedUrl.pathname, parsedUrl.search);
       return;

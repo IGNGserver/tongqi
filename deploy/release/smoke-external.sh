@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Package-only external-MySQL smoke check. MySQL is not a Compose service here.
+set +x
 set -euo pipefail
+unset TONGQI_SETUP_TOKEN TONGQI_SETUP_KEY TONGQI_HOOK_KEY TONGQI_DB_PASSWORD TONGQI_ROOT_PASSWORD DATABASE_URL MYSQL_CA_FILE
+unset TONGQI_PORT TONGQI_WEB_PORT
+setup_check="$(cd "$(dirname "$0")" && pwd)/smoke-setup.py"
 out=$(cd "$1" && pwd)
 tag=$2
 archive="tongqi-compose-$tag.zip"
 base=$(mktemp -d)
+env_file="$base/tongqi-compose-$tag/.env.external"
 project="tqext$(openssl rand -hex 8)"
 net="$project-network"
 db="$project-db"
@@ -15,12 +20,12 @@ mysql_image=""
 finish() {
   local status=$?
   trap - EXIT
-  if [[ -f "$base/tongqi-compose-$tag/compose.external.yaml" && -f "$base/external.env" ]]; then
+  if [[ -f "$base/tongqi-compose-$tag/compose.external.yaml" && -f "$env_file" ]]; then
     cd "$base/tongqi-compose-$tag"
     if [[ $status != 0 ]]; then
-      docker compose --env-file "$base/external.env" -p "$project" -f compose.external.yaml -f "$base/network.yaml" ps --all || true
+      docker compose --env-file "$env_file" -p "$project" -f compose.external.yaml -f "$base/network.yaml" ps --all || true
     fi
-    docker compose --env-file "$base/external.env" -p "$project" -f compose.external.yaml -f "$base/network.yaml" down --remove-orphans || true
+    docker compose --env-file "$env_file" -p "$project" -f compose.external.yaml -f "$base/network.yaml" down --remove-orphans || true
   fi
   if "$fixture_created"; then docker rm -f -v "$db" >/dev/null || true; fi
   if "$network_created"; then docker network rm "$net" >/dev/null || true; fi
@@ -55,8 +60,9 @@ networks:
     name: $net
     external: true
 EOF
-printf 'DATABASE_URL=mysql://tongqi:%s@%s:3306/tongqi\nTONGQI_HOOK_KEY=%s\nMYSQL_CA_FILE=%s\nTONGQI_PORT=0\nTONGQI_WEB_PORT=0\n' \
-  "$pass" "$host" "$(openssl rand -hex 32)" "$base/tls/ca.crt" > "$base/external.env"
+sh ./init-env.sh external
+printf 'DATABASE_URL=mysql://tongqi:%s@%s:3306/tongqi\nMYSQL_CA_FILE=%s\nTONGQI_PORT=0\nTONGQI_WEB_PORT=0\n' \
+  "$pass" "$host" "$base/tls/ca.crt" >> .env.external
 
 docker network create "$net" >/dev/null
 network_created=true
@@ -75,7 +81,7 @@ for ((i=0; i<90; i++)); do
 done
 [[ "$(docker inspect -f '{{.State.Health.Status}}' "$db")" == healthy ]]
 
-c=(docker compose --env-file "$base/external.env" -p "$project" -f compose.external.yaml -f "$base/network.yaml")
+c=(docker compose --env-file "$env_file" -p "$project" -f compose.external.yaml -f "$base/network.yaml")
 [[ "$("${c[@]}" config --services | sort | tr '\n' ' ')" == 'server web ' ]]
 "${c[@]}" pull
 "${c[@]}" up --no-build --wait --wait-timeout 420
@@ -84,6 +90,7 @@ web=$("${c[@]}" port web 3000)
 curl -fsS --max-time 15 "http://$api/health" >/dev/null
 curl -fsS --max-time 15 "http://$web/health" >/dev/null
 curl -fsS --max-time 15 "http://$web/" >/dev/null
+python3 "$setup_check" "$web" "$env_file" "${c[@]}"
 docker exec "$db" sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" -D "$MYSQL_DATABASE" -Nse "SELECT COUNT(*) FROM migrations"' |
   grep -Eq '^[1-9][0-9]*$'
 printf 'Compose bundle %s: externally hosted TLS MySQL, API and Web healthy.\n' "$tag"

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Body1, Spinner } from "@fluentui/react-components";
 import { callV1 } from "@/lib/api";
-import { AuthView } from "@/components/AuthView";
+import { SetupView } from "@/components/SetupView";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
 import {
   clearAllCredentials,
@@ -42,7 +42,7 @@ export default function HomePage() {
 
   if (!auth) {
     return (
-      <AuthView
+      <SetupView
         notice={authNotice}
         onAuthenticated={(nextAuth) => {
           saveUserAuth(nextAuth);

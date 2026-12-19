@@ -17,6 +17,7 @@ import {
 } from "../src/lib/protocol.ts";
 import { assertUrlHasNoSecrets, redactSensitive } from "../src/lib/redaction.ts";
 import { IdempotentRequestTracker } from "../src/lib/api.ts";
+import { githubCallback, setupRequest } from "../src/lib/setup.ts";
 import { hasStateChangingEvent, mergeDedupedEvents } from "../src/lib/realtime.ts";
 import {
   assignableRolesFor,
@@ -192,4 +193,66 @@ test("role permission guards match docs/v1.md", () => {
     }),
     true
   );
+});
+
+test("setup requests stay on this origin, disable caching and use only safe error codes", async (t) => {
+  const token = crypto.randomUUID();
+  const request = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "/v1/setup/unlock");
+    assert.equal(init.method, "POST");
+    assert.equal(init.mode, "same-origin");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.referrerPolicy, "strict-origin");
+    assert.ok(init.body === JSON.stringify({ token }));
+    return Response.json({ error: { code: "UNAUTHENTICATED", message: token } }, { status: 401 });
+  });
+  await assert.rejects(setupRequest("unlock", { token }), { message: "UNAUTHENTICATED" });
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test("setup keeps a previous Hub's login available without treating failed reads as an empty site", async (t) => {
+  let response = Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
+  t.mock.method(globalThis, "fetch", async () => response);
+  assert.deepEqual(await setupRequest("status", {}), { phase: "configured" });
+  response = new Response("<h1>Missing proxy route</h1>", { status: 404 });
+  await assert.rejects(setupRequest("status", {}));
+  response = Response.json({ error: { code: "NOT_FOUND" } }, { status: 503 });
+  await assert.rejects(setupRequest("status", {}), { message: "FAILED" });
+});
+
+test("setup accepts only the expected GitHub callback, supports cancellation and rejects late replies", async (t) => {
+  const origin = "https://hub.example.test";
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", { configurable: true, value: new URL(origin) });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "location", previous);
+    else Reflect.deleteProperty(globalThis, "location");
+  });
+  const state = "s".repeat(43);
+  const query = new URLSearchParams({ state, redirect_uri: origin + "/github/callback" });
+  const start = { state, authorizeUrl: "https://github.com/login/oauth/authorize?" + query, validForMs: 5000 };
+  const targets: string[] = [];
+  const popup = { location: { replace: (url: string) => targets.push(url) } } as unknown as Window;
+  const controller = new AbortController();
+  for (const authorizeUrl of [
+    start.authorizeUrl.replace("github.com", "example.test"),
+    start.authorizeUrl.replace("hub.example.test", "other.example.test"),
+    start.authorizeUrl.replace(state, "t".repeat(43))
+  ]) {
+    await assert.rejects(githubCallback(popup, { ...start, authorizeUrl }, controller.signal), /CALLBACK/);
+  }
+  assert.equal(targets.length, 0);
+  const cancelled = githubCallback(popup, start, controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled, /CANCELLED/);
+  const retryState = "r".repeat(43);
+  const retry = { ...start, state: retryState, authorizeUrl: start.authorizeUrl.replace(state, retryState) };
+  const response = githubCallback(popup, retry, new AbortController().signal);
+  const channel = new BroadcastChannel("tongqi.github." + retry.state);
+  t.after(() => channel.close());
+  channel.postMessage({ state, code: "late" });
+  channel.postMessage({ state: retry.state, code: "current" });
+  assert.deepEqual(await response, { state: retry.state, code: "current" });
+  assert.deepEqual(targets, [start.authorizeUrl, retry.authorizeUrl]);
 });

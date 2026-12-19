@@ -31,7 +31,15 @@ export function memoryDatabase(seedLegacy?: (db: DatabaseSync) => void) {
         execute(sql: string, args: string[]) {
           const query = sql
             .replace(/ FOR (UPDATE|SHARE)/g, "")
-            .replace("ON DUPLICATE KEY UPDATE", "ON CONFLICT DO UPDATE SET");
+            .replace("ON DUPLICATE KEY UPDATE", "ON CONFLICT DO UPDATE SET")
+            .replace(
+              /DELETE c FROM credentials c JOIN login_grants g ON g\.digest=c\.digest\s+WHERE g\.(parent_digest=|expires<=)\?/,
+              "DELETE FROM credentials WHERE digest IN (SELECT digest FROM login_grants WHERE $1?)",
+            )
+            .replace(
+              "DELETE r FROM receipts r LEFT JOIN credentials c ON r.digest=c.digest WHERE c.digest IS NULL",
+              "DELETE FROM receipts WHERE NOT EXISTS (SELECT 1 FROM credentials c WHERE c.digest=receipts.digest)",
+            );
           const rows = db.prepare(query).all(...args);
           for (const row of rows)
             for (const col of ["body", "response", "message"])

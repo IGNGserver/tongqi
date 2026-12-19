@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Package-only smoke check; no build context, no existing project/volumes.
+set +x
 set -euo pipefail
+unset TONGQI_SETUP_TOKEN TONGQI_SETUP_KEY TONGQI_HOOK_KEY TONGQI_DB_PASSWORD TONGQI_ROOT_PASSWORD DATABASE_URL MYSQL_CA_FILE
+setup_check="$(cd "$(dirname "$0")" && pwd)/smoke-setup.py"
 out=$(cd "$1" && pwd)
 tag=$2
 archive="tongqi-compose-$tag.zip"
@@ -34,4 +37,5 @@ curl -fsS --max-time 15 "http://$api/health" >/dev/null
 curl -fsS --max-time 15 "http://$web/api/web-health" >/dev/null
 curl -fsS --max-time 15 "http://$web/health" >/dev/null
 curl -fsS --max-time 15 "http://$web/" >/dev/null
+python3 "$setup_check" "$web" .env docker compose -f compose.yaml -p "$project"
 printf 'Compose bundle %s: MySQL, API and Web healthy.\n' "$tag"
