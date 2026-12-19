@@ -1,0 +1,49 @@
+name: Tongqi CI
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "integrations/**"
+      - "tests/**"
+      - "package*.json"
+      - "tsconfig.json"
+      - "compose*.yaml"
+      - "deploy/release/**"
+      - "docs/release.md"
+      - ".github/workflows/release.yml"
+      - ".dockerignore"
+      - ".github/workflows/ci.yml"
+permissions:
+  contents: read
+concurrency:
+  group: tongqi-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TONGQI_TEST_LEASE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify the versioned Compose archive
+        run: TONGQI_TEST_COMPOSE=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/release -p test_package.py
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run contract
+      - run: npm test
+      - run: npm ci && npm test
+        working-directory: apps/web
+      - name: Build a fresh stack and exercise the CLI, MCP, Git and browser
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          test -x "$CHROMIUM_PATH"
+          bash tests/acceptance/compose.sh

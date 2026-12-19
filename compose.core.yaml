@@ -1,0 +1,47 @@
+services:
+  db:
+    image: mysql:8.4.7
+    environment:
+      MYSQL_DATABASE: tongqi
+      MYSQL_USER: tongqi
+      MYSQL_PASSWORD: ${TONGQI_DB_PASSWORD:?generate a hex password}
+      MYSQL_ROOT_PASSWORD: ${TONGQI_ROOT_PASSWORD:?generate a distinct hex password}
+    volumes:
+      - data:/var/lib/mysql
+      - socket:/var/run/mysqld
+    healthcheck:
+      test: ["CMD", "mysqladmin", "-h127.0.0.1", "ping", "--silent"]
+      # Give first-run MySQL initialization time on slower storage.
+      start_period: 180s
+      interval: 8s
+      timeout: 15s
+      retries: 22
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      TONGQI_REGISTRATION: ${TONGQI_REGISTRATION:-open}
+      TONGQI_LOGIN_DAYS: ${TONGQI_LOGIN_DAYS:-7}
+      TONGQI_ACTIVITY_DAYS: ${TONGQI_ACTIVITY_DAYS:-0}
+      TONGQI_HOOK_KEY: ${TONGQI_HOOK_KEY:-}
+      DATABASE_URL: mysql://tongqi:${TONGQI_DB_PASSWORD}@localhost/tongqi
+      MYSQL_SOCKET: /var/run/mysqld/mysqld.sock
+    volumes:
+      - socket:/var/run/mysqld:ro
+    ports:
+      - "127.0.0.1:${TONGQI_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1))"]
+      # Leave room for cold migrations without weakening the readiness probe.
+      start_period: 180s
+      interval: 8s
+      timeout: 15s
+      retries: 22
+volumes:
+  data:
+  socket:

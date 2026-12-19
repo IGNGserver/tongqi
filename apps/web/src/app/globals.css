@@ -1,0 +1,220 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -120px;
+  z-index: 9999;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: #0f6cbd;
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 12px;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Code", "JetBrains Mono", Menlo,
+    Consolas, monospace;
+  font-size: 0.875em;
+  word-break: break-all;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Responsive Workspace Layout */
+.tq-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.tq-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+}
+
+.tq-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.tq-nav {
+  border-right: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tq-nav-item {
+  width: 100%;
+  justify-content: flex-start !important;
+  text-align: left;
+}
+
+.tq-main {
+  padding: 16px 20px 36px;
+  min-width: 0;
+  max-width: 1480px;
+  width: 100%;
+}
+
+.tq-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 12px;
+}
+
+.tq-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.tq-split-tasks {
+  display: grid;
+  grid-template-columns: minmax(300px, 430px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.tq-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.tq-form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.tq-task-row-btn {
+  width: 100%;
+  text-align: left;
+  background: var(--colorNeutralBackground1);
+  color: inherit;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.tq-task-row-btn:hover {
+  border-color: var(--colorBrandStroke1);
+  background: var(--colorNeutralBackground1Hover);
+}
+
+.tq-task-row-btn:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 2px;
+}
+
+.tq-task-row-btn[data-selected="true"] {
+  border-color: var(--colorBrandStroke1);
+  box-shadow: inset 3px 0 0 var(--colorBrandBackground);
+  background: var(--colorBrandBackground2);
+}
+
+.tq-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.tq-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.tq-table th,
+.tq-table td {
+  padding: 10px 10px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.tq-table th {
+  font-weight: 600;
+  color: var(--colorNeutralForeground2);
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .tq-body {
+    grid-template-columns: 1fr;
+  }
+
+  .tq-nav {
+    border-right: none;
+    border-bottom: 1px solid var(--colorNeutralStroke2);
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .tq-nav-item {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .tq-main {
+    padding: 12px 12px 28px;
+  }
+
+  .tq-two-col,
+  .tq-split-tasks {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "tongqi-core",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=24"},
+  "scripts": {
+    "contract": "node --test tests/contract.test.ts",
+    "typecheck": "tsc --noEmit && npm --prefix apps/cli run typecheck && npm --prefix tests/adapters run typecheck",
+    "start": "node apps/server/main.ts",
+    "test": "node --test tests/*.test.ts && npm --prefix tests/adapters test",
+    "test:live": "node --test tests/acceptance/adapters.test.mjs"
+  },
+  "dependencies": {
+    "mysql2": "3.27.0",
+    "ws": "8.23.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "typescript": "7.1.2"
+  }
+}

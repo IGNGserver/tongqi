@@ -1,0 +1,336 @@
+import { randomUUID } from "node:crypto";
+import type { Pool } from "mysql2/promise";
+import { z } from "zod";
+import { ensure } from "../../packages/coordination/errors.ts";
+import { transaction, type DB } from "../../packages/database/db.ts";
+import { verified } from "../../packages/github/client.ts";
+import { directory, type Repository, type Roles } from "../../packages/github/directory.ts";
+import type { Context, Task } from "../../packages/protocol/v1.ts";
+import type { Integration } from "./github.ts";
+import { identify, securityLog, syncMember } from "./access.ts";
+
+type Project = {
+  repo_id: number;
+  project_id: string;
+  installation_id: number;
+  account_id: number;
+  repo: string;
+  status: "paused" | "active" | "transfer";
+  pending_owner: number | null;
+};
+type Approval = { repoId: number; ownerId: number; token: string };
+type Member = { user_id: string; role: Context["project"]["role"] };
+
+export async function revision(db: DB) {
+  await db.run("UPDATE github_directory SET revision=revision+1 WHERE singleton=1");
+  return (await db.one<{ revision: number }>(
+    "SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE",
+  ))!.revision;
+}
+
+async function rename(db: DB, p: Project, repo: string, now: number) {
+  const key = p.project_id;
+  await db.run("INSERT INTO repos VALUES (?,?)", key, repo);
+  await db.run("UPDATE projects SET name=? WHERE id=?", repo, key);
+  await db.run("DELETE FROM github_app_states WHERE project_id=?", key);
+  for (const table of ["github_app_links", "github_hooks", "github_pulls", "github_checks"])
+    await db.run("UPDATE " + table + " SET repo=? WHERE project_id=? AND repo=?", repo, key, p.repo);
+  for (const table of ["github_app_pulls", "github_app_checks"])
+    await db.run(
+      "UPDATE " + table + " SET repo=? WHERE link_id IN (SELECT id FROM github_app_links WHERE project_id=?)",
+      repo,
+      key,
+    );
+  for (const { body } of await db.rows<{ body: Task }>(
+    "SELECT body FROM tasks WHERE project_id=? FOR UPDATE",
+    key,
+  )) {
+    for (const r of [...body.planned, ...body.actual, ...body.bindings]) if (r.repo === p.repo) r.repo = repo;
+    await db.run(
+      "UPDATE tasks SET body=? WHERE project_id=? AND id=?",
+      JSON.stringify(body),
+      key,
+      body.taskId,
+    );
+  }
+  await db.run("DELETE FROM repos WHERE project_id=? AND repo=?", key, p.repo);
+  await securityLog(db, now, "repository.renamed", key, null, repo);
+}
+
+async function pause(db: DB, p: Project, now: number, owner?: number) {
+  const key = p.project_id;
+  const status = owner || p.status === "transfer" ? "transfer" : "paused";
+  if (status === p.status && (!owner || p.pending_owner === owner)) return;
+  await db.run(
+    "UPDATE github_projects SET status=?,checked_at=0,pending_owner=? WHERE project_id=?",
+    status,
+    owner ?? p.pending_owner,
+    key,
+  );
+  await securityLog(db, now, "repository." + status, key, null, String(owner ?? p.repo_id));
+  if (status === "transfer") {
+    for (const m of await db.rows<Member>("SELECT * FROM members WHERE project_id=?", key))
+      await syncMember(db, key, m.user_id, m.role, null, now);
+    await db.run("DELETE FROM github_hooks WHERE project_id=?", key);
+    await db.run("DELETE FROM github_app_states WHERE project_id=?", key);
+  }
+}
+
+type Person = { github_id: number; user_id: string };
+async function applyRoles(db: DB, key: string, roles: Roles, now: number, people: Person[]) {
+  const old = await db.rows<Member>("SELECT user_id,role FROM members WHERE project_id=? FOR UPDATE", key);
+  const previous = new Map(old.map((m) => [m.user_id, m.role]));
+
+  for (const { github_id, user_id } of people) {
+    const role = roles.get(github_id);
+    if (!role) continue;
+    await syncMember(db, key, user_id, previous.get(user_id) ?? null, role, now);
+    previous.delete(user_id);
+  }
+  for (const [userId, role] of previous) await syncMember(db, key, userId, role, null, now);
+}
+
+async function register(db: DB, appId: number, r: Repository, now: number): Promise<Project> {
+  const project_id = randomUUID();
+  await db.run("INSERT INTO projects VALUES (?,?)", project_id, r.full_name);
+  await db.run("INSERT INTO repos VALUES (?,?)", project_id, r.full_name);
+  await db.run(
+    `INSERT INTO github_projects(repo_id,project_id,app_id,installation_id,account_id,repo,status)
+    VALUES (?,?,?,?,?,?,'paused')`,
+    r.id,
+    project_id,
+    appId,
+    r.installationId,
+    r.owner.id,
+    r.full_name,
+  );
+  await securityLog(db, now, "repository.registered", project_id, null, String(r.id));
+  return {
+    project_id,
+    repo_id: r.id,
+    account_id: r.owner.id,
+    installation_id: r.installationId,
+    repo: r.full_name,
+    status: "paused",
+    pending_owner: null,
+  };
+}
+
+export async function hubUser(db: DB, token: string, now: number) {
+  const { userId } = await identify(db, token, now);
+  const user = await db.one<{ githubId: number; admin: number }>(
+    `SELECT u.github_id githubId,
+    (a.github_id IS NOT NULL) admin FROM github_users u LEFT JOIN github_hub_admin a
+    ON a.github_id=u.github_id WHERE u.user_id=? AND u.active=1`,
+    userId,
+  );
+  ensure(user, "UNAUTHENTICATED");
+  return { userId, githubId: user.githubId, admin: !!user.admin };
+}
+
+// A newer scan or a signed change supersedes any REST reads already in flight.
+// Network I/O is outside the transaction. Project locks serialize with all tool calls.
+const scans = new WeakMap<Pool, Promise<{ complete: boolean }>>();
+export function synchronize(pool: Pool, app: Integration, clock: () => number, approval?: Approval) {
+  if (approval) return scan(pool, app, clock, approval);
+  const current = scans.get(pool);
+  if (current) return current;
+  const running = scan(pool, app, clock).finally(() => {
+    if (scans.get(pool) === running) scans.delete(pool);
+  });
+  scans.set(pool, running);
+  return running;
+}
+
+// Let a small installation finish before the first page load. Slow scans keep
+// running after login or webhook acknowledgement, with the same revision guard.
+export async function refreshSoon(pool: Pool, app: Integration, clock: () => number) {
+  const running = synchronize(pool, app, clock).catch(() =>
+    console.warn("GitHub directory refresh deferred"),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      running,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 3000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function scan(pool: Pool, app: Integration, clock: () => number, approval?: Approval) {
+  const version = await transaction(pool, revision);
+  const started = clock();
+  const { selected, roles, unavailable } = await directory(app.config, app.send);
+  const appId = app.config.appId;
+  return transaction(pool, async (db) => {
+    const row = await db.one<{ revision: number }>(
+      "SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE",
+    );
+    ensure(row?.revision === version, "CONFLICT");
+    const now = clock();
+    const projects = await db.rows<Project>(
+      "SELECT * FROM github_projects WHERE app_id=? ORDER BY project_id",
+      appId,
+    );
+    const known = new Set(projects.map((p) => p.repo_id));
+    for (const r of selected.values()) if (!known.has(r.id)) projects.push(await register(db, appId, r, now));
+    const people = await db.rows<Person>(
+      "SELECT github_id,user_id FROM github_users WHERE active=1 OR login IS NULL",
+    );
+    let confirmed = false;
+    for (const p of projects) {
+      const key = p.project_id;
+      await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", key);
+      const r = selected.get(p.repo_id);
+      if (!r) {
+        if (!unavailable.has(p.installation_id)) await pause(db, p, now);
+        continue;
+      }
+      const members = roles.get(r.id);
+      if (p.account_id !== r.owner.id || p.status === "transfer") {
+        if (
+          approval?.repoId !== r.id ||
+          p.status !== "transfer" ||
+          !members ||
+          p.pending_owner !== r.owner.id ||
+          approval.ownerId !== r.owner.id
+        ) {
+          await pause(db, p, now, r.owner.id);
+          continue;
+        }
+        const actor = await hubUser(db, approval.token, now);
+        ensure(actor.admin, "FORBIDDEN");
+        await securityLog(db, now, "transfer.confirmed", key, actor.userId, String(r.owner.id));
+        confirmed = true;
+      }
+      if (!members) {
+        if (p.installation_id !== r.installationId) await pause(db, p, now);
+        continue;
+      }
+      if (r.full_name !== p.repo) await rename(db, p, r.full_name, now);
+      if (p.installation_id !== r.installationId)
+        await db.run(
+          "UPDATE github_app_links SET installation_id=?,account_id=?,revision=revision+1 WHERE project_id=?",
+          r.installationId,
+          r.owner.id,
+          key,
+        );
+      await applyRoles(db, key, members, now, people);
+      await db.run(
+        `UPDATE github_projects SET status='active',pending_owner=NULL,repo=?,installation_id=?,
+        account_id=?,checked_at=? WHERE project_id=?`,
+        r.full_name,
+        r.installationId,
+        r.owner.id,
+        started,
+        key,
+      );
+      if (p.status !== "active") await securityLog(db, now, "repository.active", key, null, String(r.id));
+    }
+    ensure(!approval || confirmed, "CONFLICT");
+    return { complete: unavailable.size === 0 && roles.size === selected.size };
+  });
+}
+
+const ref = z.object({ id: z.int().positive() });
+const payload = z.object({
+  action: z.string().optional(),
+  installation: ref.optional(),
+  repository: ref.extend({ owner: ref.optional() }).optional(),
+  repositories_removed: ref.array().optional(),
+  sender: ref.optional(),
+});
+const changes = new Set([
+  "installation",
+  "installation_repositories",
+  "repository",
+  "member",
+  "membership",
+  "organization",
+  "team",
+  "team_add",
+  "github_app_authorization",
+]);
+
+export async function directoryEvent(
+  pool: Pool,
+  app: Integration,
+  clock: () => number,
+  event: string,
+  delivery: string,
+  fingerprint: string,
+  raw: unknown,
+) {
+  if (!changes.has(event)) return false;
+  const data = verified(payload, raw);
+  const appId = app.config.appId;
+  const refresh = await transaction(pool, async (db) => {
+    await db.run("SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE");
+    const seen = await db.one<{ fingerprint: string }>(
+      "SELECT fingerprint FROM github_directory_deliveries WHERE app_id=? AND delivery=?",
+      appId,
+      delivery,
+    );
+    if (seen) {
+      ensure(seen.fingerprint === fingerprint, "CONFLICT");
+      return false;
+    }
+    await revision(db);
+    await db.run("INSERT INTO github_directory_deliveries VALUES (?,?,?)", appId, delivery, fingerprint);
+    const now = clock();
+    if (event === "github_app_authorization") {
+      ensure(data.action === "revoked" && data.sender, "INVALID");
+      const user = await db.one<{ user_id: string }>(
+        "SELECT user_id FROM github_users WHERE github_id=?",
+        data.sender.id,
+      );
+      if (user) {
+        const memberships = await db.rows<Member & { project_id: string }>(
+          "SELECT * FROM members WHERE user_id=? ORDER BY project_id",
+          user.user_id,
+        );
+        for (const m of memberships) {
+          await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", m.project_id);
+          await syncMember(db, m.project_id, user.user_id, m.role, null, now);
+        }
+        await db.run("UPDATE github_users SET active=0 WHERE user_id=?", user.user_id);
+        await db.run("DELETE FROM credentials WHERE user_id=?", user.user_id);
+        await securityLog(db, now, "authorization.revoked", null, user.user_id, String(data.sender.id));
+      }
+      return false;
+    }
+    const installationId = data.installation?.id;
+    const transfer = event === "repository" && data.action === "transferred";
+    if (transfer) ensure(data.repository?.owner, "INVALID");
+    const stop = event === "installation" && ["deleted", "suspend"].includes(data.action ?? "");
+    const remove = event === "installation_repositories" && data.action === "removed";
+    if (stop || remove) ensure(installationId && (!remove || data.repositories_removed), "INVALID");
+    const rows = await db.rows<Project>(
+      "SELECT * FROM github_projects WHERE app_id=? ORDER BY project_id",
+      appId,
+    );
+    for (const p of rows) {
+      if (!transfer && installationId && p.installation_id !== installationId) continue;
+      if (data.repository && data.repository.id !== p.repo_id) continue;
+      if (remove && !data.repositories_removed?.some((r) => r.id === p.repo_id)) continue;
+      await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", p.project_id);
+      if (transfer && data.repository?.owner && data.repository.owner.id !== p.account_id)
+        await pause(db, p, now, data.repository.owner.id);
+      else if (stop || remove || (event === "repository" && data.action === "deleted"))
+        await pause(db, p, now);
+      else if (event !== "installation" && event !== "installation_repositories")
+        await db.run("UPDATE github_projects SET checked_at=0 WHERE project_id=?", p.project_id);
+    }
+    return !(stop || remove || (event === "repository" && data.action === "deleted"));
+  });
+  if (refresh) {
+    // Events invalidate any scan that began before the delivery.
+    scans.delete(pool);
+    await refreshSoon(pool, app, clock);
+  }
+  return true;
+}

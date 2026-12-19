@@ -1,0 +1,14 @@
+{
+  "name": "@tongqi/adapter-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Synthetic local tests for the Tongqi CLI, Git hooks, MCP bridge and Harness adapters",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test *.test.ts",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json --noEmit"
+  }
+}

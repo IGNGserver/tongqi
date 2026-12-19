@@ -1,0 +1,17 @@
+{
+  "name": "@tongqi/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tongqi v1 CLI, Git hook runtime, MCP stdio bridge, and Harness integration helpers",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "tongqi": "./bin/tongqi.mjs"
+  },
+  "scripts": {
+    "test": "node --test ../../tests/adapters/*.test.ts",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json --noEmit"
+  }
+}

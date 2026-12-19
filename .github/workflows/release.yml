@@ -1,0 +1,239 @@
+name: Tongqi Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tongqi-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
+      repo: ${{ steps.meta.outputs.repo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: meta
+        name: Require an existing version tag on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          n='(0|[1-9][0-9]*)'
+          [[ ${#TAG} -le 64 && "$TAG" =~ ^v$n\.$n\.$n(-(alpha|beta|rc)\.$n)?$ ]]
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor "$sha" "origin/$DEFAULT_BRANCH"
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\" and .draft == false) | .id")
+          test -z "$published" || { echo "This Release already exists; choose a new version." >&2; exit 1; }
+          printf 'tag=%s\nsha=%s\nrepo=%s\n' "$TAG" "$sha" "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    needs: [prepare, verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [server, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      REVISION: ${{ needs.prepare.outputs.sha }}
+      IMAGE: ghcr.io/${{ needs.prepare.outputs.repo }}-${{ matrix.component }}
+      CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPONENT: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/${{ matrix.component }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=min
+          tags: ${{ env.IMAGE }}:${{ env.CANDIDATE }}
+          labels: |
+            org.opencontainers.image.title=Tongqi ${{ matrix.component }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.licenses=Apache-2.0
+      - name: Record and inspect both target platforms
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect --raw "$IMAGE@$DIGEST" |
+            jq -e '[(.manifests // [])[] | .platform | select(.os=="linux") | .architecture] |
+                   index("amd64") != null and index("arm64") != null' >/dev/null
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/$COMPONENT.digest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.component }}
+          path: ${{ runner.temp }}/${{ matrix.component }}.digest
+          if-no-files-found: error
+          overwrite: true
+
+  bundle:
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: image-digests
+      - name: Package Compose pointing to exact manifests
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REVISION: ${{ needs.prepare.outputs.sha }}
+          REPO: ${{ needs.prepare.outputs.repo }}
+        run: |
+          set -euo pipefail
+          python3 deploy/release/package.py --tag "$TAG" --repo "$REPO" --commit "$REVISION" \
+            --server-digest "$(cat image-digests/server.digest)" \
+            --web-digest "$(cat image-digests/web.digest)" --output dist-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: dist-release/*
+          if-no-files-found: error
+          overwrite: true
+
+  smoke:
+    needs: [prepare, bundle]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist-release
+      - name: Pull anonymously and start the exact Compose download
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          bash deploy/release/smoke.sh dist-release "$TAG"
+          bash deploy/release/smoke-external.sh dist-release "$TAG"
+
+  publish:
+    needs: [prepare, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      REVISION: ${{ needs.prepare.outputs.sha }}
+      REPO: ${{ needs.prepare.outputs.repo }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist-release
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Promote the two tested image manifests and publish the versioned download
+        run: |
+          set -euo pipefail
+          test "$REVISION" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          if [[ -n "$existing" && "$existing" != true ]]; then
+            echo "Refusing to overwrite a published Release." >&2
+            exit 1
+          fi
+          marker="<!-- tongqi-release:$REVISION -->"
+          if [[ "$existing" == true ]]; then
+            body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+            [[ "$body" == *"$marker"* ]] || { echo "Existing draft is not owned by this workflow." >&2; exit 1; }
+          fi
+          archive="tongqi-compose-$TAG.zip"
+          (cd dist-release && sha256sum --strict -c SHA256SUMS.txt)
+          meta=$(unzip -p "dist-release/$archive" "tongqi-compose-$TAG/release.json")
+          test "$(jq -r .source_commit <<<"$meta")" = "$REVISION"
+          for component in server web; do
+            ref=$(jq -er ".images.$component" <<<"$meta")
+            image="ghcr.io/$REPO-$component:$TAG"
+            expected="${ref##*@}"
+            [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ && "$ref" == "$image@$expected" ]]
+            docker buildx imagetools create --tag "$image" "$ref"
+            actual=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -er .digest)
+            test "$actual" = "$expected"
+          done
+          channel=()
+          if [[ "$TAG" == *-* ]]; then
+            channel=(--prerelease --latest=false)
+          else
+            stable=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+            # A backported stable release must not replace a higher stable release.
+            latest=$(python3 -c 'import re,sys; p=r"v([0-9]+)\.([0-9]+)\.([0-9]+)"; v=lambda m: tuple(map(int,m.groups())); current=v(re.fullmatch(p,sys.argv[1])); print(str(not any(v(m)>current for line in sys.stdin if (m:=re.fullmatch(p,line.strip())))).lower())' "$TAG" <<<"$stable")
+            channel=("--latest=$latest")
+          fi
+          if [[ -z "$existing" ]]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --draft --latest=false --title "Tongqi $TAG" --notes "$marker" --generate-notes
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "dist-release/$archive" dist-release/SHA256SUMS.txt
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | sort | join("|")')
+          test "$assets" = "SHA256SUMS.txt|$archive"
+          downloaded=$(mktemp -d)
+          trap 'rm -rf -- "$downloaded"' EXIT
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$downloaded" \
+            --pattern "$archive" --pattern SHA256SUMS.txt
+          cmp "dist-release/$archive" "$downloaded/$archive"
+          cmp dist-release/SHA256SUMS.txt "$downloaded/SHA256SUMS.txt"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false "${channel[@]}"
