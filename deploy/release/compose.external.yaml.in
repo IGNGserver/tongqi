@@ -1,0 +1,44 @@
+# Release @VERSION@ (the image digests select immutable builds).
+name: tongqi
+services:
+  server:
+    image: @SERVER_IMAGE@
+    environment:
+      HOST: 0.0.0.0
+      TONGQI_LOGIN_DAYS: ${TONGQI_LOGIN_DAYS:-7}
+      TONGQI_ACTIVITY_DAYS: ${TONGQI_ACTIVITY_DAYS:-0}
+      TONGQI_HOOK_KEY: ${TONGQI_HOOK_KEY:?run init-env.sh external before starting}
+      DATABASE_URL: ${DATABASE_URL:?set your external MySQL connection in .env.external}
+      MYSQL_CA_FILE: /run/secrets/tongqi_mysql_ca
+    secrets:
+      - tongqi_mysql_ca
+    ports:
+      - "127.0.0.1:${TONGQI_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1))"]
+      start_period: 180s
+      interval: 8s
+      timeout: 15s
+      retries: 22
+    restart: unless-stopped
+  web:
+    image: @WEB_IMAGE@
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      TONGQI_API_ORIGIN: http://server:8787
+      HOSTNAME: 0.0.0.0
+      PORT: 3000
+    ports:
+      - "127.0.0.1:${TONGQI_WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/web-health').then(r=>process.exit(r.ok?0:1))"]
+      start_period: 90s
+      interval: 3s
+      timeout: 15s
+      retries: 20
+    restart: unless-stopped
+secrets:
+  tongqi_mysql_ca:
+    file: ${MYSQL_CA_FILE:?set the path to your external MySQL CA file in .env.external}

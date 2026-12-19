@@ -1,0 +1,9 @@
+services:
+  server:
+    environment:
+      TONGQI_GH_CONFIG: /run/secrets/tongqi_github
+    secrets:
+      - tongqi_github
+secrets:
+  tongqi_github:
+    file: ${TONGQI_GH_CONFIG_FILE:?absolute path to the operator-managed GitHub App JSON outside the build context}

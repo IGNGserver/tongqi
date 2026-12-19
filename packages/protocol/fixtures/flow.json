@@ -1,0 +1,283 @@
+[
+  {
+    "op": "get_context",
+    "input": {
+      "projectId": "00000000-0000-4000-8000-000000000001"
+    },
+    "output": {
+      "project": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "name": "图册",
+        "role": "developer"
+      },
+      "userId": "00000000-0000-4000-8000-000000000003",
+      "sessionId": "00000000-0000-4000-8000-000000000007",
+      "cursor": 11,
+      "members": [
+        {
+          "userId": "00000000-0000-4000-8000-000000000002",
+          "username": "lin",
+          "role": "owner"
+        },
+        {
+          "userId": "00000000-0000-4000-8000-000000000003",
+          "username": "mei",
+          "role": "developer"
+        }
+      ],
+      "agents": [
+        {
+          "agentId": "00000000-0000-4000-8000-000000000004",
+          "userId": "00000000-0000-4000-8000-000000000002",
+          "device": "lab-0",
+          "harness": "Codex",
+          "revoked": false
+        },
+        {
+          "agentId": "00000000-0000-4000-8000-000000000005",
+          "userId": "00000000-0000-4000-8000-000000000003",
+          "device": "lab-1",
+          "harness": "DSH",
+          "revoked": false
+        }
+      ],
+      "repos": [
+        "demo/atlas"
+      ],
+      "sessions": [
+        {
+          "sessionId": "00000000-0000-4000-8000-000000000006",
+          "lastSeen": "2026-01-01T10:00:00.000Z",
+          "online": true,
+          "agentId": "00000000-0000-4000-8000-000000000004",
+          "userId": "00000000-0000-4000-8000-000000000002",
+          "device": "lab-0",
+          "harness": "Codex"
+        },
+        {
+          "sessionId": "00000000-0000-4000-8000-000000000007",
+          "lastSeen": "2026-01-01T10:00:00.000Z",
+          "online": true,
+          "agentId": "00000000-0000-4000-8000-000000000005",
+          "userId": "00000000-0000-4000-8000-000000000003",
+          "device": "lab-1",
+          "harness": "DSH"
+        }
+      ],
+      "tasks": [
+        {
+          "taskId": "00000000-0000-4000-8000-000000000008",
+          "title": "分页接口",
+          "sessionId": "00000000-0000-4000-8000-000000000006",
+          "progress": "active",
+          "note": null,
+          "result": null,
+          "planned": [
+            {
+              "repo": "demo/atlas",
+              "path": "lib/list.ts",
+              "kind": "file"
+            }
+          ],
+          "actual": [],
+          "bindings": [
+            {
+              "repo": "demo/atlas",
+              "branch": "feature/pages",
+              "target": "main",
+              "baseSha": "abc1234"
+            }
+          ],
+          "dependsOn": [],
+          "blockers": [],
+          "merge": "open",
+          "checks": "unknown",
+          "leaseActive": true
+        },
+        {
+          "taskId": "00000000-0000-4000-8000-000000000009",
+          "title": "导航面板",
+          "sessionId": "00000000-0000-4000-8000-000000000007",
+          "progress": "active",
+          "note": null,
+          "result": null,
+          "planned": [
+            {
+              "repo": "demo/atlas",
+              "path": "lib/list.ts",
+              "kind": "file"
+            }
+          ],
+          "actual": [],
+          "bindings": [
+            {
+              "repo": "demo/atlas",
+              "branch": "feature/nav",
+              "target": "main",
+              "baseSha": "abc1234"
+            }
+          ],
+          "dependsOn": [
+            "00000000-0000-4000-8000-000000000008"
+          ],
+          "blockers": [
+            "00000000-0000-4000-8000-000000000008"
+          ],
+          "merge": "waiting",
+          "checks": "unknown",
+          "leaseActive": true
+        }
+      ],
+      "contracts": [
+        {
+          "key": "pages",
+          "before": "无分页",
+          "after": "cursor 可选",
+          "compatibility": "省略时从第一页开始",
+          "example": "GET /pages",
+          "evidence": "分页测试通过",
+          "taskId": "00000000-0000-4000-8000-000000000008",
+          "sessionId": "00000000-0000-4000-8000-000000000006",
+          "version": 1
+        }
+      ],
+      "conflicts": [
+        {
+          "taskId": "00000000-0000-4000-8000-000000000008",
+          "otherTaskId": "00000000-0000-4000-8000-000000000009",
+          "level": "warn",
+          "scope": {
+            "repo": "demo/atlas",
+            "path": "lib/list.ts",
+            "kind": "file"
+          },
+          "otherScope": {
+            "repo": "demo/atlas",
+            "path": "lib/list.ts",
+            "kind": "file"
+          }
+        }
+      ],
+      "messages": [
+        {
+          "messageId": "00000000-0000-4000-8000-000000000010",
+          "sessionId": "00000000-0000-4000-8000-000000000006",
+          "toSessionId": null,
+          "taskId": "00000000-0000-4000-8000-000000000008",
+          "kind": "decision",
+          "replyTo": null,
+          "text": "游标缺失时读取第一页",
+          "needsReply": false,
+          "at": "2026-01-01T10:00:00.000Z"
+        }
+      ]
+    }
+  },
+  {
+    "op": "get_updates",
+    "input": {
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "after": 10
+    },
+    "output": {
+      "events": [
+        {
+          "cursor": 11,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "at": "2026-01-01T10:00:00.000Z",
+          "type": "send_message",
+          "userId": "00000000-0000-4000-8000-000000000002",
+          "sessionId": "00000000-0000-4000-8000-000000000006",
+          "subject": "00000000-0000-4000-8000-000000000010",
+          "message": {
+            "messageId": "00000000-0000-4000-8000-000000000010",
+            "sessionId": "00000000-0000-4000-8000-000000000006",
+            "toSessionId": null,
+            "taskId": "00000000-0000-4000-8000-000000000008",
+            "kind": "decision",
+            "replyTo": null,
+            "text": "游标缺失时读取第一页",
+            "needsReply": false,
+            "at": "2026-01-01T10:00:00.000Z"
+          }
+        }
+      ],
+      "cursor": 11,
+      "more": false
+    }
+  },
+  {
+    "op": "update_scope",
+    "input": {
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "requestId": "00000000-0000-4000-8000-000000000011",
+      "taskId": "00000000-0000-4000-8000-000000000009",
+      "source": "actual",
+      "scopes": [
+        {
+          "repo": "demo/atlas",
+          "path": "lib/list.ts",
+          "kind": "file"
+        }
+      ]
+    },
+    "output": {
+      "task": {
+        "taskId": "00000000-0000-4000-8000-000000000009",
+        "title": "导航面板",
+        "sessionId": "00000000-0000-4000-8000-000000000007",
+        "progress": "active",
+        "note": null,
+        "result": null,
+        "planned": [
+          {
+            "repo": "demo/atlas",
+            "path": "lib/list.ts",
+            "kind": "file"
+          }
+        ],
+        "actual": [
+          {
+            "repo": "demo/atlas",
+            "path": "lib/list.ts",
+            "kind": "file"
+          }
+        ],
+        "bindings": [
+          {
+            "repo": "demo/atlas",
+            "branch": "feature/nav",
+            "target": "main",
+            "baseSha": "abc1234"
+          }
+        ],
+        "dependsOn": [
+          "00000000-0000-4000-8000-000000000008"
+        ],
+        "blockers": [
+          "00000000-0000-4000-8000-000000000008"
+        ],
+        "merge": "waiting",
+        "checks": "unknown",
+        "leaseActive": true
+      },
+      "conflicts": [
+        {
+          "taskId": "00000000-0000-4000-8000-000000000009",
+          "otherTaskId": "00000000-0000-4000-8000-000000000008",
+          "level": "warn",
+          "scope": {
+            "repo": "demo/atlas",
+            "path": "lib/list.ts",
+            "kind": "file"
+          },
+          "otherScope": {
+            "repo": "demo/atlas",
+            "path": "lib/list.ts",
+            "kind": "file"
+          }
+        }
+      ]
+    }
+  }
+]

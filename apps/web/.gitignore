@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+
+# TypeScript incremental info
+*.tsbuildinfo
+next-env.d.ts
+
+# Local env files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Test & coverage outputs
+coverage/
+test-results/
+*.log
