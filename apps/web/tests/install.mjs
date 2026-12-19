@@ -246,7 +246,7 @@ try {
   };
   await password.fill(secret());
   await button("验证并继续").click();
-  await page.getByRole("alert").waitFor();
+  await page.getByRole("alert").filter({ hasText: /安装口令无效/ }).waitFor();
   assert.equal(await password.inputValue(), "");
   assert.equal((await unlock()).app, null);
   await button("返回上一步").click();
@@ -280,7 +280,7 @@ try {
     .waitFor();
   phase = "account mismatch";
   await button("验证 GitHub 账号").click();
-  await page.getByRole("alert").waitFor();
+  await page.getByRole("alert").filter({ hasText: /未能核对注册身份/ }).waitFor();
   const admin = async () => (await db.pool.query("SELECT github_id FROM github_hub_admin"))[0];
   assert.equal((await admin()).length, 0);
   actor = owner;
