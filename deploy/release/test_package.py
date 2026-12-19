@@ -2,6 +2,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -10,6 +11,14 @@ import unittest
 import zipfile
 
 from package import build
+
+
+SETUP_VARS = ("TONGQI_SETUP_TOKEN", "TONGQI_SETUP_KEY")
+
+
+def values(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines()
+                if line and not line.startswith("#"))
 
 
 class BundleTests(unittest.TestCase):
@@ -80,27 +89,44 @@ class BundleTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as z:
             z.extractall(self.out)
         work = self.out / "tongqi-compose-v1.2.3"
-        subprocess.run(["sh", "init-env.sh"], cwd=work, check=True, capture_output=True)
+        result = subprocess.run(["sh", "init-env.sh"], cwd=work, check=True, capture_output=True)
         env = work / ".env"
         original = env.read_text()
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
-        pairs = dict(line.split("=", 1) for line in original.splitlines())
-        self.assertEqual(len(set(pairs.values())), 3)
+        pairs = values(env)
+        self.assertEqual(len(set(pairs.values())), 5)
         self.assertEqual(len(pairs["TONGQI_HOOK_KEY"]), 64)
         self.assertEqual(json.loads((work / "release.json").read_text())["channel"], "stable")
         subprocess.run(["sh", "init-env.sh"], cwd=work, check=True, capture_output=True)
-        self.assertEqual(env.read_text(), original)
-        subprocess.run(["sh", "init-env.sh", "external"], cwd=work, check=True, capture_output=True)
+        self.assertTrue(env.read_text() == original, "initializer changed .env")
+        ext = subprocess.run(["sh", "init-env.sh", "external"], cwd=work, check=True, capture_output=True)
         external = work / ".env.external"
         external_original = external.read_text()
         self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o600)
-        self.assertNotIn("TONGQI_ROOT_PASSWORD", external_original)
-        self.assertNotIn("TONGQI_DB_PASSWORD", external_original)
-        self.assertIn("# DATABASE_URL=", external_original)
-        self.assertIn("# MYSQL_CA_FILE=", external_original)
-        self.assertEqual(env.read_text(), original)
+        external_pairs = values(external)
+        self.assertEqual(len(set(external_pairs.values())), 3)
+        self.assertFalse(set(pairs.values()).intersection(external_pairs.values()))
+        for generated, process in [(pairs, result), (external_pairs, ext)]:
+            for name in SETUP_VARS:
+                self.assertTrue(re.fullmatch("[a-f0-9]{64}", generated[name]), name)
+            self.assertFalse(any(secret.encode() in process.stdout + process.stderr
+                                 for secret in generated.values()), "initializer leaked a credential")
+        self.assertFalse("TONGQI_ROOT_PASSWORD" in external_pairs)
+        self.assertFalse("TONGQI_DB_PASSWORD" in external_pairs)
+        self.assertTrue("# DATABASE_URL=" in external_original)
+        self.assertTrue("# MYSQL_CA_FILE=" in external_original)
+        self.assertTrue(env.read_text() == original, "initializer changed .env")
         subprocess.run(["sh", "init-env.sh", "external"], cwd=work, check=True, capture_output=True)
-        self.assertEqual(external.read_text(), external_original)
+        self.assertTrue(external.read_text() == external_original, "initializer changed .env.external")
+
+    def check_setup_secrets(self, config, path):
+        env = values(path)
+        for name, service in config["services"].items():
+            for key in SETUP_VARS:
+                if name == "server":
+                    self.assertTrue(service["environment"][key] == env[key], key)
+                else:
+                    self.assertFalse(key in service["environment"], f"{key} reached {name}")
 
     @unittest.skipUnless(shutil.which("docker") and os.environ.get("TONGQI_TEST_COMPOSE"),
                          "enable with TONGQI_TEST_COMPOSE=1 and Docker Compose")
@@ -110,12 +136,19 @@ class BundleTests(unittest.TestCase):
             z.extractall(self.out)
         work = self.out / f"tongqi-compose-{self.args[0]}"
         subprocess.run(["sh", "init-env.sh"], cwd=work, check=True, capture_output=True)
-        config = json.loads(subprocess.check_output(
-            ["docker", "compose", "config", "--format", "json"], cwd=work
-        ))
+
+        def render(*args):
+            environment = {k: v for k, v in os.environ.items()
+                           if not k.startswith(("TONGQI_", "MYSQL_", "COMPOSE_")) and k != "DATABASE_URL"}
+            return json.loads(subprocess.check_output(
+                ["docker", "compose", *args, "config", "--format", "json"], cwd=work, env=environment
+            ))
+
+        config = render()
         meta = json.loads((work / "release.json").read_text())
         self.assertEqual(set(config["services"]), {"db", "server", "web"})
         self.assertEqual(config["name"], "tongqi")
+        self.check_setup_secrets(config, work / ".env")
         for name, service in config["services"].items():
             self.assertEqual(service["image"], meta["images"][name])
             self.assertNotIn("build", service)
@@ -130,14 +163,12 @@ class BundleTests(unittest.TestCase):
         with env_file.open("a") as out:
             out.write("DATABASE_URL=mysql://tongqi:not-a-password@mysql.fixture/tongqi\n")
             out.write(f"MYSQL_CA_FILE={ca}\n")
-        external = json.loads(subprocess.check_output([
-            "docker", "compose", "--env-file", ".env.external", "-f", "compose.external.yaml",
-            "config", "--format", "json",
-        ], cwd=work))
+        external = render("--env-file", ".env.external", "-f", "compose.external.yaml")
         self.assertEqual(set(external["services"]), {"server", "web"})
         for name, service in external["services"].items():
             self.assertEqual(service["image"], meta["images"][name])
             self.assertNotIn("build", service)
+        self.check_setup_secrets(external, env_file)
         self.assertNotIn("volumes", external)
         server = external["services"]["server"]
         self.assertNotIn("depends_on", server)
@@ -145,6 +176,19 @@ class BundleTests(unittest.TestCase):
         self.assertNotIn("DATABASE_URL", external["services"]["web"]["environment"])
         self.assertEqual(server["environment"]["MYSQL_CA_FILE"], "/run/secrets/tongqi_mysql_ca")
         self.assertEqual(external["secrets"]["tongqi_mysql_ca"]["file"], str(ca))
+
+        # Existing deployments must still render without either setup secret.
+        legacy = work / ".env.legacy"
+        with legacy.open("x") as out:
+            for name, value in values(work / ".env").items():
+                if name not in SETUP_VARS:
+                    out.write(f"{name}={value}\n")
+            out.write(f"TONGQI_GH_CONFIG_FILE={work / 'fixture.json'}\n")
+        (work / "fixture.json").write_text("{}")
+        overlay = render("--env-file", str(legacy), "-f", "compose.yaml", "-f", "compose.github.yaml")
+        env = overlay["services"]["server"]["environment"]
+        self.assertEqual(env["TONGQI_GH_CONFIG"], "/run/secrets/tongqi_github")
+        self.assertFalse(any(env.get(key) for key in SETUP_VARS))
 
 
 if __name__ == "__main__":

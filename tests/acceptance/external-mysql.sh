@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Isolated real Docker Compose/MySQL acceptance for external and built-in MySQL.
 # Only creates and removes resources owned by this run (unique names).
+set +x
 set -euo pipefail
+unset TONGQI_SETUP_KEY TONGQI_SETUP_TOKEN TONGQI_GH_CONFIG TONGQI_GH_CONFIG_FILE TONGQI_HOOK_KEY
+unset TONGQI_ROOT_PASSWORD TONGQI_DB_PASSWORD TONGQI_LOGIN_DAYS TONGQI_ACTIVITY_DAYS TONGQI_WEB_PORT TONGQI_PORT
+unset DATABASE_URL MYSQL_CA MYSQL_CA_FILE MYSQL_SERVER_PUBLIC_KEY MYSQL_SERVER_PUBLIC_KEY_FILE MYSQL_SOCKET
 cd "$(dirname "$0")/../.."
 
 MYSQL_IMAGE="${TONGQI_TEST_MYSQL_IMAGE:-mysql:8.4.7}"
@@ -21,11 +25,11 @@ builtin_started=0
 
 ext_compose() {
   docker compose --env-file "$tmp/external.env" \
-    -f compose.external.yaml -f "$tmp/external-network.yaml" -p "$ext_project" "$@"
+    -f compose.external.yaml -f "$tmp/external-network.yaml" -f "$tmp/github.yaml" -p "$ext_project" "$@"
 }
 
 builtin_compose() {
-  docker compose --env-file "$tmp/builtin.env" -f compose.yaml -p "$builtin_project" "$@"
+  docker compose --env-file "$tmp/builtin.env" -f compose.yaml -f "$tmp/github.yaml" -p "$builtin_project" "$@"
 }
 
 assert_logs_clean() {
@@ -77,10 +81,26 @@ if (( expected_migrations < 1 )); then
   exit 1
 fi
 
+# Attach only the test double to the disposable server, never to health
+# checks or to the production image. No real credentials or GitHub calls.
+cp tests/acceptance/mock-github.mjs "$tmp/mock-github.mjs"
+chmod 644 "$tmp/mock-github.mjs"
+cat > "$tmp/github.yaml" <<EOF
+services:
+  server:
+    command: ["node", "--import", "/run/mock-github.mjs", "apps/server/main.ts"]
+    environment:
+      TONGQI_TEST_STACK: "\${COMPOSE_PROJECT_NAME}"
+    volumes:
+      - '${tmp}/mock-github.mjs:/run/mock-github.mjs:ro'
+EOF
+
 # --- Isolated external MySQL on a unique network (never part of a Compose project). ---
 root_pw="$(openssl rand -hex 24)"
 app_pw="$(openssl rand -hex 24)"
 hook_key="$(openssl rand -hex 32)"
+setup_token="$(openssl rand -hex 32)"
+setup_key="$(openssl rand -hex 32)"
 
 docker network create "$network_name" >/dev/null
 network_created=1
@@ -105,7 +125,6 @@ for _ in $(seq 1 120); do
   running="$(docker inspect -f '{{.State.Running}}' "$mysql_container" 2>/dev/null || echo false)"
   if [[ "$running" != "true" ]]; then
     echo "External test MySQL exited before becoming ready" >&2
-    docker logs "$mysql_container" 2>&1 | tail -20 >&2 || true
     exit 1
   fi
   sleep 1
@@ -125,7 +144,8 @@ if [[ "$tables_before" != "0" ]]; then
   echo "External test database must start empty" >&2
   exit 1
 fi
-docker cp "$mysql_container:/var/lib/mysql/public_key.pem" "$tmp/mysql-public-key.pem"
+docker exec "$mysql_container" cat /var/lib/mysql/public_key.pem > "$tmp/mysql-public-key.pem"
+openssl pkey -pubin -in "$tmp/mysql-public-key.pem" -noout
 chmod 644 "$tmp/mysql-public-key.pem"
 printf '%s\n' \
   "DATABASE_URL=mysql://tongqi:${app_pw}@${mysql_container}:3306/tongqi" \
@@ -134,7 +154,8 @@ printf '%s\n' \
   "MYSQL_SERVER_PUBLIC_KEY=" \
   "MYSQL_SERVER_PUBLIC_KEY_FILE=/run/secrets/mysql-server-public-key.pem" \
   "TONGQI_HOOK_KEY=${hook_key}" \
-  "TONGQI_REGISTRATION=open" \
+  "TONGQI_SETUP_KEY=${setup_key}" \
+  "TONGQI_SETUP_TOKEN=${setup_token}" \
   "TONGQI_LOGIN_DAYS=7" \
   "TONGQI_ACTIVITY_DAYS=0" \
   "TONGQI_WEB_PORT=0" \
@@ -167,24 +188,22 @@ if [[ -z "$ext_server_id" ]]; then
   echo "External server container is missing" >&2
   exit 1
 fi
-ext_env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$ext_server_id")"
-if grep -Eq '^(MYSQL_SOCKET|TONGQI_DB_PASSWORD|TONGQI_ROOT_PASSWORD)=' <<<"$ext_env"; then
-  echo "External server must not receive socket or bundled-MySQL settings" >&2
-  exit 1
-fi
-grep -q '^DATABASE_URL=mysql://tongqi:' <<<"$ext_env" || {
-  echo "External server is missing DATABASE_URL" >&2
-  exit 1
-}
+docker exec "$ext_server_id" node -e '
+  const env = process.env;
+  if (["MYSQL_SOCKET", "TONGQI_DB_PASSWORD", "TONGQI_ROOT_PASSWORD"].some(k => k in env) ||
+      !env.DATABASE_URL?.startsWith("mysql://tongqi:")) {
+    throw Error("External server must receive only external MySQL settings");
+  }
+'
 ext_origin="http://$(ext_compose port web 3000)"
-node tests/acceptance/external-mysql.mjs write "$ext_origin" "$tmp/ext-state.json"
+TONGQI_SETUP_TOKEN="$setup_token" node tests/acceptance/external-mysql.mjs write "$ext_origin" "$tmp/ext-state.json"
 migration_count="$(admin_sql "SELECT COUNT(*) FROM tongqi.migrations")"
 if [[ "$migration_count" != "$expected_migrations" ]]; then
   echo "Unexpected external migration count: $migration_count" >&2
   exit 1
 fi
-ext_logs="$(ext_compose logs --no-color server web 2>&1 || true)"
-assert_logs_clean "$ext_logs" "$app_pw" "$root_pw" "$hook_key"
+ext_logs="$(ext_compose logs --no-color server web 2>&1)"
+assert_logs_clean "$ext_logs" "$app_pw" "$root_pw" "$hook_key" "$setup_token" "$setup_key" "PRIVATE KEY"
 
 # Restart only the Tongqi stack; the external MySQL container stays up.
 ext_compose down --remove-orphans --timeout 20
@@ -192,6 +211,8 @@ if [[ "$(docker inspect -f '{{.State.Running}}' "$mysql_container")" != "true" ]
   echo "External MySQL must keep running across Tongqi restart" >&2
   exit 1
 fi
+grep -v '^TONGQI_SETUP_TOKEN=' "$tmp/external.env" > "$tmp/restart.env"
+mv "$tmp/restart.env" "$tmp/external.env"
 ext_compose up --wait --no-build --wait-timeout 740
 ext_origin="http://$(ext_compose port web 3000)"
 node tests/acceptance/external-mysql.mjs verify "$ext_origin" "$tmp/ext-state.json"
@@ -200,8 +221,8 @@ if [[ "$migration_count" != "$expected_migrations" ]]; then
   echo "External migrations repeated or missing after restart: $migration_count" >&2
   exit 1
 fi
-ext_logs="$(ext_compose logs --no-color server web 2>&1 || true)"
-assert_logs_clean "$ext_logs" "$app_pw" "$root_pw" "$hook_key"
+ext_logs="$(ext_compose logs --no-color server web 2>&1)"
+assert_logs_clean "$ext_logs" "$app_pw" "$root_pw" "$hook_key" "$setup_token" "$setup_key" "PRIVATE KEY"
 echo "external MySQL stack passed"
 
 # Remove only this script's external stack/database/network before checking built-in path.
@@ -216,11 +237,14 @@ network_created=0
 builtin_db_pw="$(openssl rand -hex 24)"
 builtin_root_pw="$(openssl rand -hex 24)"
 builtin_hook_key="$(openssl rand -hex 32)"
+setup_token="$(openssl rand -hex 32)"
+setup_key="$(openssl rand -hex 32)"
 printf '%s\n' \
   "TONGQI_DB_PASSWORD=${builtin_db_pw}" \
   "TONGQI_ROOT_PASSWORD=${builtin_root_pw}" \
   "TONGQI_HOOK_KEY=${builtin_hook_key}" \
-  "TONGQI_REGISTRATION=open" \
+  "TONGQI_SETUP_KEY=${setup_key}" \
+  "TONGQI_SETUP_TOKEN=${setup_token}" \
   "TONGQI_WEB_PORT=0" \
   "TONGQI_PORT=0" > "$tmp/builtin.env"
 builtin_started=1
@@ -231,17 +255,20 @@ if [[ "$builtin_services" != "db server web " ]]; then
   exit 1
 fi
 builtin_server_id="$(builtin_compose ps -q server)"
-builtin_env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$builtin_server_id")"
-grep -qx 'MYSQL_SOCKET=/var/run/mysqld/mysqld.sock' <<<"$builtin_env" || {
-  echo "Built-in server must keep using the shared socket" >&2
-  exit 1
-}
+docker exec "$builtin_server_id" node -e '
+  if (process.env.MYSQL_SOCKET !== "/var/run/mysqld/mysqld.sock")
+    throw Error("Built-in server must keep using the shared socket");
+'
 builtin_origin="http://$(builtin_compose port web 3000)"
-node tests/acceptance/external-mysql.mjs write "$builtin_origin" "$tmp/builtin-state.json"
+TONGQI_SETUP_TOKEN="$setup_token" node tests/acceptance/external-mysql.mjs write "$builtin_origin" "$tmp/builtin-state.json"
+builtin_logs="$(builtin_compose logs --no-color server web 2>&1)"
+assert_logs_clean "$builtin_logs" "$builtin_db_pw" "$builtin_root_pw" "$builtin_hook_key" "$setup_token" "$setup_key" "PRIVATE KEY"
 builtin_compose stop --timeout 20
+grep -v '^TONGQI_SETUP_TOKEN=' "$tmp/builtin.env" > "$tmp/restart.env"
+mv "$tmp/restart.env" "$tmp/builtin.env"
 builtin_compose up --wait --no-build --wait-timeout 740
 builtin_origin="http://$(builtin_compose port web 3000)"
 node tests/acceptance/external-mysql.mjs verify "$builtin_origin" "$tmp/builtin-state.json"
-builtin_logs="$(builtin_compose logs --no-color server web 2>&1 || true)"
-assert_logs_clean "$builtin_logs" "$builtin_db_pw" "$builtin_root_pw" "$builtin_hook_key"
+builtin_logs="$(builtin_compose logs --no-color server web 2>&1)"
+assert_logs_clean "$builtin_logs" "$builtin_db_pw" "$builtin_root_pw" "$builtin_hook_key" "$setup_token" "$setup_key" "PRIVATE KEY"
 echo "built-in MySQL stack passed"

@@ -49,9 +49,20 @@ const nav = (name) =>
 const fill = (placeholder, value) => page.getByPlaceholder(placeholder).fill(value);
 const visible = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
 const synced = () => page.getByTestId("sync-status-badge").filter({ hasText: "实时同步" }).waitFor();
+// This stack has synthetic sessions but no App credentials. Setup stays
+// locked before the seeded session and after logout.
+async function expectLockedWizard(open) {
+  const [status] = await Promise.all([
+    page.waitForResponse((r) => r.url() === origin + "/v1/setup/status" && r.status() === 200),
+    open(),
+  ]);
+  assert.equal((await status.json()).phase, "locked");
+  await page.getByRole("heading", { name: "欢迎使用同契" }).waitFor();
+  await button("重新检查").waitFor();
+  assert.equal(await button("使用 GitHub 登录").count(), 0);
+}
 try {
-  await page.goto(origin, { waitUntil: "networkidle" });
-  await button("使用 GitHub 登录").waitFor();
+  await expectLockedWizard(() => page.goto(origin, { waitUntil: "networkidle" }));
   await page.evaluate(user=>sessionStorage.setItem("tongqi.web.userAuth.v1",JSON.stringify(user)),owner);
   await page.reload();
   await synced();
@@ -211,8 +222,7 @@ try {
   assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
   await page.getByLabel("切换当前项目").selectOption(projectId);
   await visible("demo/atlas");
-  await button("退出").click();
-  await button("使用 GitHub 登录").waitFor();
+  await expectLockedWizard(() => button("退出").click());
   await call("list_projects", {}, access, 401);
   await call("get_context", p, panel, 401);
   await call("get_context", p, session.token);

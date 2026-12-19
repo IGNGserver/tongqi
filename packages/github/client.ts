@@ -16,6 +16,14 @@ export type AppConfig = {
 export function config(): AppConfig | undefined {
   if (!process.env.TONGQI_GH_CONFIG) return;
   try {
+    return appConfig(JSON.parse(readFileSync(process.env.TONGQI_GH_CONFIG, "utf8")));
+  } catch {
+    throw Error("Invalid GitHub App configuration");
+  }
+}
+
+export function appConfig(raw: unknown): AppConfig {
+  try {
     const {
       TONGQI_GH_APP_ID: id,
       TONGQI_GH_SLUG: slug,
@@ -27,7 +35,7 @@ export function config(): AppConfig | undefined {
       TONGQI_GH_BOOTSTRAP_ID: bootstrap,
     } = z
       .record(z.string(), z.string())
-      .parse(JSON.parse(readFileSync(process.env.TONGQI_GH_CONFIG, "utf8")));
+      .parse(raw);
     const appId = Number(id);
     if (
       !Number.isSafeInteger(appId) ||
@@ -60,8 +68,12 @@ export const repoSchema = z.object({
   full_name: z.string(),
   owner: z.object({ id: positive }),
 });
-const user = z.object({ id: positive, login: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/) });
-const required = {
+const user = z.object({
+  id: positive,
+  login: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+  type: z.string().optional(),
+});
+export const required = {
   metadata: "read",
   pull_requests: "read",
   checks: "read",

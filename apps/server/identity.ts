@@ -2,7 +2,7 @@ import { trustedIdentity } from "../../packages/database/admissions.ts";
 import { approved, changeAdmission } from "./admissions.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
-import { transaction } from "../../packages/database/db.ts";
+import { transaction, type DB } from "../../packages/database/db.ts";
 import { ensure } from "../../packages/coordination/errors.ts";
 import { begin, client } from "../../packages/github/client.ts";
 import { freshness, pendingRequests, userRepositories } from "../../packages/github/directory.ts";
@@ -42,6 +42,31 @@ export function isIdentityCall(c: Call): c is IdentityCall {
   ].includes(c.op);
 }
 const secret = () => randomBytes(32).toString("base64url");
+
+export async function bindGithubUser(
+  db: DB,
+  person: { id: number; login: string },
+  now: number,
+  bootstrap: boolean,
+) {
+  const existing = await db.one<{ user_id: string }>(
+    "SELECT user_id FROM github_users WHERE github_id=? FOR UPDATE",
+    person.id,
+  );
+  const userId = existing?.user_id ?? randomUUID();
+  if (!existing) {
+    // The private legacy username column is never used for identity resolution.
+    await db.run("INSERT INTO users VALUES (?,?,'','')", userId, "gh_" + userId);
+    await db.run("INSERT INTO github_users VALUES (?,?,?,1)", person.id, userId, person.login);
+  } else {
+    await db.run("UPDATE github_users SET login=?,active=1 WHERE github_id=?", person.login, person.id);
+  }
+  if (bootstrap) {
+    await db.run("INSERT INTO github_hub_admin VALUES (1,?)", person.id);
+    await securityLog(db, now, "admin.bootstrap", null, userId, String(person.id));
+  }
+  return userId;
+}
 
 export async function identity(
   pool: Pool,
@@ -105,22 +130,7 @@ export async function identity(
           (await db.one("SELECT 1 FROM hub_users WHERE github_id=?", person.id)),
         "FORBIDDEN",
       );
-      const existing = await db.one<{ user_id: string }>(
-        "SELECT user_id FROM github_users WHERE github_id=? FOR UPDATE",
-        person.id,
-      );
-      const userId = existing?.user_id ?? randomUUID();
-      if (!existing) {
-        // The private legacy username column is never used for identity resolution.
-        await db.run("INSERT INTO users VALUES (?,?,'','')", userId, "gh_" + userId);
-        await db.run("INSERT INTO github_users VALUES (?,?,?,1)", person.id, userId, person.login);
-      } else {
-        await db.run("UPDATE github_users SET login=?,active=1 WHERE github_id=?", person.login, person.id);
-      }
-      if (bootstrap) {
-        await db.run("INSERT INTO github_hub_admin VALUES (1,?)", person.id);
-        await securityLog(db, now, "admin.bootstrap", null, userId, String(person.id));
-      }
+      const userId = await bindGithubUser(db, person, now, bootstrap);
       // An incomplete read cannot renew or invalidate earlier evidence.
       for (const a of permits) {
         if (!checked.has(a.installationId)) continue;

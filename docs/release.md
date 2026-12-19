@@ -19,11 +19,17 @@ docker compose up --no-build --wait --wait-timeout 420
 curl -fsS http://127.0.0.1:3000/health
 ```
 
-这会运行 Web、应用中枢和自带的 MySQL。所有镜像已构建，Compose 文件同时记录版本标签和不可变摘要；镜像不会随 `main` 或 `latest` 漂移。`release.json` 记录同版的源提交与镜像摘要。默认端口只绑定到部署主机的环回地址，面板是 `http://127.0.0.1:3000`。基础包可做匿名健康检查，未配置 GitHub App 时不开放人类登录。不要直接暴露给公网；远程使用应先部署有 TLS 的反向代理、限制访问，并保存私有凭据。
+这会运行 Web、应用中枢和自带的 MySQL。所有镜像已构建，Compose 文件同时记录版本标签和不可变摘要；镜像不会随 `main` 或 `latest` 漂移。`release.json` 记录同版的源提交与镜像摘要。默认端口只绑定到部署主机的环回地址，面板是 `http://127.0.0.1:3000`。本地 HTTP 可以检查服务和查看安装条件。不要直接暴露给公网。
 
 `init-env.sh` 创建仅当前用户可读的 `.env`，不会覆盖已有内容。不要把它提交到 Git 或分享。`TONGQI_PORT` 和 `TONGQI_WEB_PORT` 可修改本机端口。用 `docker compose down` 停止但保留卷；**不要在真实实例上使用 `down -v`**。同一台主机若要并存多实例，请使用不同的 `docker compose -p 项目名`、端口和 `.env`，且之后保持各自的项目名不变。
 
-GitHub 是唯一的人类登录方式，不提供本地密码注册。按[同包 GitHub 登录与迁移指南](github-login.md)配置 GitHub App、HTTPS 回调和只读凭据文件，再通过 `TONGQI_GH_CONFIG_FILE` 给出该文件的绝对路径。内置数据库用 `docker compose -f compose.yaml -f compose.github.yaml up --no-build --wait`；外部数据库按下一节使用对应模板，附加同一个 GitHub overlay。部署在仓库授权范围内，只同步选定仓库；健康检查通过不等于已验真实 GitHub 登录和投递。
+## 首次打开面板
+
+1. 用受信任的 HTTPS 域名将站点根路径代理到 Web，保留 `Host`、`Origin`、WebSocket 升级头、GitHub 签名头和原始正文。限制面板和回调访问，让 GitHub 能访问 `/hooks/github/app`。关闭代理的回调查询串、请求头、请求体及响应体日志。
+2. 在浏览器打开这个 HTTPS 站点。通过私有编辑器查看 `.env`（外部 MySQL 用 `.env.external`），只把 `TONGQI_SETUP_TOKEN` 的值输入本站向导。用将担任管理员的 GitHub 个人账号注册 App，再用同一账号登录。详见[同包首次安装与故障处理](github-login.md#首次安装)。
+3. 确认进入中枢并显示“中枢管理员”。此时可从环境文件移除 `TONGQI_SETUP_TOKEN`，用原参数重新执行 Compose 的 `up --no-build --wait`。**保留 `TONGQI_SETUP_KEY` 并与数据库分开备份**，否则重启后无法解密 App 凭据。仓库仍须单独安装、邀请和批准。
+
+GitHub 是唯一的人类登录方式。向导无需 `compose.github.yaml`。已使用只读 JSON 配置的实例继续保留原 `TONGQI_GH_CONFIG_FILE` 和覆盖文件，无需安装密钥。内置数据库使用 `docker compose -f compose.yaml -f compose.github.yaml up --no-build --wait`。同一站点不要混用两种配置。健康检查通过只证明服务可达，仍需单独核验登录和投递。
 
 ## 可选：使用现成 MySQL
 
@@ -41,13 +47,13 @@ curl -fsS http://127.0.0.1:3000/health
 
 `DATABASE_URL` 指向容器可达的 MySQL DNS 名称与库名，例如 `mysql://tongqi:URL_ENCODED_PASSWORD@mysql.example.net:3306/tongqi`。用户名、密码中的 URL 保留字符需百分号编码。不要附加查询参数或片段；外部 MySQL 不使用 Unix socket。`MYSQL_CA_FILE` 是部署主机上受信任的数据库 CA PEM 文件的绝对路径；它以只读文件供中枢使用，须可供容器读取，**不是 CA 私钥**。默认验证 TLS 证书和数据库主机名，不必、也不应把数据库开到公网。
 
-操作、升级、停止时使用同一个 `--env-file .env.external -f compose.external.yaml` 及原项目名。如果已开启 GitHub App，再将 `-f compose.github.yaml` 加在外部 Compose 参数之后。外部库的备份和恢复由数据库管理员处理。**不要把改 Compose 文件当成迁移数据**，从内置模式换到外置模式需要先备份、恢复并验证，再停旧实例并切换。
+操作、升级、停止时使用同一个 `--env-file .env.external -f compose.external.yaml` 及原项目名。如果沿用原有 JSON 配置，再将 `-f compose.github.yaml` 加在外部 Compose 参数之后。外部库的备份和恢复由数据库管理员处理。**不要把改 Compose 文件当成迁移数据**，从内置模式换到外置模式需要先备份、恢复并验证，再停旧实例并切换。
 
 ## 升级与回滚
 
 1. 保留当前版本目录与 `.env`，阅读下一版说明。维护窗口内备份 MySQL（并在隔离实例验证备份可恢复），同时保留凭据和两个版本的部署包。
 2. 下载并校验目标版本，解压到新目录。使用原项目名和同一份私有 `.env`，不要重新生成数据库口令，不要新建一套数据卷。包内默认项目名始终是 `tongqi`；之前显式使用 `-p` 的，也要传原值。
-3. 在新目录运行 `docker compose --env-file /绝对路径/.env pull`，再以同一个 `--env-file` 运行 `up --no-build --wait --wait-timeout 420`。核对 Web `/health` 和日志。若启用了 GitHub App 或其他自定义覆盖，在 pull 和 up 都保留旧的参数。
+3. 在新目录运行 `docker compose --env-file /绝对路径/.env pull`，再以同一个 `--env-file` 运行 `up --no-build --wait --wait-timeout 420`。核对 Web `/health` 和日志。若启用了 JSON 配置或其他自定义覆盖，在 pull 和 up 都保留旧的参数。向导配置的实例必须使用与数据库匹配的原始 `TONGQI_SETUP_KEY`。
 4. 单纯换回应用镜像不能撤销数据库迁移。只有版本说明明确允许旧应用使用新库时，才可保留数据并用旧版 Compose 回退。如果不兼容，停应用、保存当前数据以便排查，先把升级前备份恢复到一个隔离数据库并核验，再切回旧版。不要盲目降级 MySQL 或覆盖正在运行的库。
 
 自带数据库的备份示例（从实际部署目录运行，按实际参数补上 `--env-file`／`-p`；不要让空文件冒充成功的备份）：
@@ -67,6 +73,6 @@ fi
 
 1. 先合并并核对源码。版本标签必须指向默认分支上的提交。分别使用 `vX.Y.Z` 发布正式版、`vX.Y.Z-rc.N` 等发布预览；已公开的版本不重打标签、不覆盖。如果预览和正式指向同一源码，仍用各自独立的版本标签。
 2. 从所选准确提交创建并推送注解标签，例如 `git tag -a v1.0.0-rc.1 -m 'Tongqi v1.0.0-rc.1'`，然后 `git push origin refs/tags/v1.0.0-rc.1`。推送是发版触发，不部署任何生产实例。建议在 GitHub 给版本标签启用禁止更新和删除的保护规则，限制谁可创建。
-3. Release workflow 验证同一提交，构建两种架构的 Server/Web 两个候选镜像，将它们与版本化 Compose 包绑定；两个架构都用无私有凭据的 Runner 从包拉取，分别启动自带 MySQL 和证书校验的外部 MySQL 模式。都通过后，才把指定摘要赋予 GHCR 版本标签并公开 GitHub Release。两个镜像需要配套使用，所以不分开公开下载包。
+3. Release workflow 验证同一提交，构建两种架构的 Server/Web 两个候选镜像，将它们与版本化 Compose 包绑定；两个架构都用无私有凭据的 Runner 从包拉取，分别启动自带 MySQL 和证书校验的外部 MySQL 模式，通过 Web 入口验证首次安装状态和部署口令，并检查服务日志有无泄漏凭据。这项冒烟测试不会在 GitHub 注册应用。都通过后，才把指定摘要赋予 GHCR 版本标签并公开 GitHub Release。两个镜像需要配套使用，所以不分开公开下载包。
 4. 首次推送到 GHCR 的包可能默认私有。如果匿名拉取门禁报 401/403，组织维护者需把 `tongqi-server` 和 `tongqi-web` 的 GHCR 可见性设为 Public，并确认本仓库具有 Actions 包权限，再重跑 workflow；不要把 PAT 放进用户安装资料。工作流不会私下降低门禁。候选标签由 CI 使用，不是发布通道，清理候选时不得删除已发版标签对应的摘要。
 5. GitHub Release 提供 Compose ZIP 和 SHA256SUMS，`release.json` 可用来确认同一源提交、应用镜像及数据库的确切摘要。已发布的版本用新补丁标签修复，不修改历史资产。推荐开启 GitHub Release 不可变功能作为额外保护。

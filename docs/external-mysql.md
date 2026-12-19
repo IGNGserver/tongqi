@@ -24,7 +24,7 @@ TCP 外部模式必须从以下两种方式中至少配置一种；未配置时�
 
 1. **推荐：使用可校验的 TLS（`MYSQL_CA` 或 `MYSQL_CA_FILE`）**
    - 值为 CA 证书 PEM 内容（或容器内可读的 PEM 文件路径）。服务端证书必须匹配 `DATABASE_URL` 里的主机名/IP（DNS SAN 或 IP SAN）；服务使用 `verifyIdentity: true` 校验证书与主机身份，并拒绝未通过校验的证书。
-   - 可从 MySQL 管理员处取得 CA 证书（不是私钥）。在 `.env` 中可用字面量 `\n` 表示换行，也可以使用多行引用值。
+   - 可从 MySQL 管理员处取得 CA 证书（不是私钥）。在 `.env.external` 中可用字面量 `\n` 表示换行，也可以使用多行引用值。
    - 如果 MySQL 账号强制 TLS，请先确认客户端 CA 与主机名校验能通过，例如管理员可另行设置 `ALTER USER ... REQUIRE SSL`（是否使用由数据库管理员按环境决定）。
 
 2. **备用：固定 MySQL RSA 服务器公钥（`MYSQL_SERVER_PUBLIC_KEY` 或 `MYSQL_SERVER_PUBLIC_KEY_FILE`）**
@@ -41,7 +41,7 @@ services:
       - ./certs/mysql-ca.pem:/run/secrets/mysql-ca.pem:ro
 ```
 
-并在 `.env` 中设置 `MYSQL_CA_FILE=/run/secrets/mysql-ca.pem`，启动时追加 `-f compose.external.certs.yaml`。挂载文件只需容器内 `node` 用户（UID 1000）可读。
+并在 `.env.external` 中设置 `MYSQL_CA_FILE=/run/secrets/mysql-ca.pem`，启动时追加 `-f compose.external.certs.yaml`。挂载文件只需容器内 `node` 用户（UID 1000）可读。
 
 ### 环境变量契约
 
@@ -51,52 +51,40 @@ services:
 | `MYSQL_CA` / `MYSQL_CA_FILE` | 二选一（或与公钥二选一） | 推荐的安全配置：启用并校验 TLS。`MYSQL_CA` 为 PEM 文本，`MYSQL_CA_FILE` 为容器内文件路径。 |
 | `MYSQL_SERVER_PUBLIC_KEY` / `MYSQL_SERVER_PUBLIC_KEY_FILE` | 二选一（或与 CA 二选一） | 无可信 TLS 时的认证固定公钥；公钥为 PEM 文本/容器内路径。 |
 | `TONGQI_HOOK_KEY` | 建议 | 独立随机的 Webhook 签名主密钥，至少 32 字符，推荐 32 字节随机数的十六进制（`openssl rand -hex 32`）。不配置时禁用 Webhook 签发/投递；保持稳定，轮换会使旧签名失效。 |
-| `TONGQI_REGISTRATION` | 否 | 默认 `open`。完成初始注册后，建议在对外环境中设为 `closed` 禁止新注册。 |
+| `TONGQI_SETUP_TOKEN` | 向导首次安装 | 验证部署者的随机安装口令。完成绑定后可移除。 |
+| `TONGQI_SETUP_KEY` | 向导安装及重启 | 用于保护数据库中 App 凭据的独立密钥，须长期保留并与数据库分开备份。两个安装变量均为独立的 32 字节随机数，各编码为 64 个十六进制字符。 |
+| `TONGQI_REGISTRATION` | 否 | 旧版兼容项。任何值都不会启用密码注册，登录仅限 GitHub。 |
 | `TONGQI_LOGIN_DAYS` | 否 | 默认 `7`，正整数，登录及派生人类会话的保留天数。 |
 | `TONGQI_ACTIVITY_DAYS` | 否 | 默认 `0` 表示保留活动记录；设为正整数会永久清理早于该天数的非消息活动，设置前先备份。 |
 | `TONGQI_PORT` / `TONGQI_WEB_PORT` | 否 | 宿主环回端口，默认分别为 `8787` / `3000`。 |
-| `TONGQI_GH_CONFIG_FILE` | 否 | 仅在叠加 `compose.github.yaml` 启用 GitHub App 时使用，见 [GitHub 接入](github.md)。 |
+| `TONGQI_GH_CONFIG_FILE` | 否 | 仅在沿用只读 JSON 配置、叠加 `compose.github.yaml` 时使用，见 [GitHub 登录](github-login.md)。 |
 
 外部模式不会使用也不会要求 `TONGQI_DB_PASSWORD`、`TONGQI_ROOT_PASSWORD` 或 `MYSQL_SOCKET`。错误信息只提示变量名和通用原因，不打印 `DATABASE_URL`、口令、CA、公钥或 Hook 密钥；请同样避免把真实凭据写进示例、脚本日志或截图。
 
 ## 三、启动、停止与持久化
 
-在仓库根目录准备仅本机可读的 `.env`（已在 `.gitignore` 中忽略）：
+以下命令适用于源码构建副本。使用版本包时请依照[版本部署指南](release.md)操作。已有外部数据库的实例沿用原来的环境文件路径和项目名。新建外部实例时运行以下命令创建仅本机用户可读的环境文件。脚本保留同名文件原有内容。
 
 ```bash
-umask 077
-cat > .env <<'EOF'
-DATABASE_URL=mysql://tongqi:REPLACE_WITH_URL_ENCODED_PASSWORD@mysql.example.internal:3306/tongqi
-# 二选一：TLS CA 或固定服务器公钥；也可改用对应的 _FILE 变量挂载文件
-MYSQL_CA="-----BEGIN CERTIFICATE-----\nREPLACE_WITH_PUBLIC_CA_PEM\n-----END CERTIFICATE-----"
-MYSQL_CA_FILE=
-MYSQL_SERVER_PUBLIC_KEY=
-MYSQL_SERVER_PUBLIC_KEY_FILE=
-TONGQI_HOOK_KEY=REPLACE_WITH_OPENSSL_RAND_HEX_32
-TONGQI_REGISTRATION=open
-TONGQI_LOGIN_DAYS=7
-TONGQI_ACTIVITY_DAYS=0
-TONGQI_WEB_PORT=3000
-TONGQI_PORT=8787
-EOF
-chmod 600 .env
+sh deploy/release/init-env.sh external
+chmod 600 .env.external
 ```
 
-上面的 `REPLACE_WITH_...` 都是占位符，必须替换为你自己的值；不要把真实 `.env` 提交到 Git，也不要把 `docker compose config` 展开后的输出贴到日志或聊天中。
+用私有编辑器在 `.env.external` 中填写 `DATABASE_URL` 以及 CA 或公钥配置。按上节说明挂载文件时，Compose 命令要带上对应的覆盖文件。新文件已包含三个独立随机值。已有只读 JSON 配置的站点无需向导变量。不要提交该文件，也不要在日志或聊天中粘贴 `docker compose config` 展开后的内容。
 
 启动并等待健康检查：
 
 ```bash
-docker compose -f compose.external.yaml up --build --wait
+docker compose --env-file .env.external -f compose.external.yaml up --build --wait
 curl -fsS "http://127.0.0.1:${TONGQI_WEB_PORT:-3000}/health"
 ```
 
-打开 `http://127.0.0.1:${TONGQI_WEB_PORT:-3000}` 使用同契。需要 GitHub App 时在同一命令追加 `-f compose.github.yaml` 并设置 `TONGQI_GH_CONFIG_FILE`；Web 服务不需要拿到数据库或 Hook 密钥。
+打开 `http://127.0.0.1:${TONGQI_WEB_PORT:-3000}` 检查安装条件。新站点从 [HTTPS 面板完成首次安装](github-login.md#首次安装)。已有只读 JSON 配置时在同一命令追加 `-f compose.github.yaml` 并设置 `TONGQI_GH_CONFIG_FILE`，无需配置向导变量。Web 容器不接收数据库、安装或 Hook 密钥。
 
 停止并删除同契容器（不删除外部数据库）：
 
 ```bash
-docker compose -f compose.external.yaml down
+docker compose --env-file .env.external -f compose.external.yaml down
 ```
 
 再次执行 `up --build --wait`（或仅重启服务）会再次执行迁移校验并继续使用外部 MySQL 中的项目、用户、任务和消息，证明持久化不依赖 Compose 数据卷。外部数据库自身的备份、恢复、扩容和高可用由部署者负责。
@@ -105,8 +93,8 @@ docker compose -f compose.external.yaml down
 
 外部入口与内置方案保持一致，不改变任何应用路由：
 
-- `server` 容器监听 `8787`（宿主默认只绑定 `127.0.0.1:${TONGQI_PORT:-8787}`）：`GET /health`、`POST /v1/<操作名>`、`POST /mcp`、`GET /ws`（WebSocket 升级）、`POST /hooks/github/<hookId>`、`POST /hooks/github/app`。
-- `web` 容器监听 `3000`（宿主默认只绑定 `127.0.0.1:${TONGQI_WEB_PORT:-3000}`）：Web 页面 `/`、`GET /api/web-health`、GitHub OAuth 回调页 `/github/callback`；并同源代理 `/health`、`/v1/*`、`/mcp`、`/hooks/github/*` 和 `/ws` 到 `TONGQI_API_ORIGIN=http://server:8787`。
+- `server` 容器监听 `8787`（宿主默认只绑定 `127.0.0.1:${TONGQI_PORT:-8787}`）：`GET /health`、`POST /v1/<操作名>`、`POST /v1/setup/<动作>`、`POST /mcp`、`GET /ws`（WebSocket 升级）、`POST /hooks/github/<hookId>`、`POST /hooks/github/app`。
+- `web` 容器监听 `3000`（宿主默认只绑定 `127.0.0.1:${TONGQI_WEB_PORT:-3000}`）：Web 页面 `/`、`GET /api/web-health`、App 注册回调 `/github/manifest`、GitHub OAuth 回调页 `/github/callback`；并同源代理 `/health`、`/v1/*`、`/mcp`、`/hooks/github/*` 和 `/ws` 到 `TONGQI_API_ORIGIN=http://server:8787`。
 - 默认只监听环回地址。需要局域网或公网访问时，放在 HTTPS 反向代理之后，并确保代理保留 `Host`、`Origin`、`WebSocket Upgrade`、GitHub 签名头和原始请求体；不要直接把数据库端口或核心端口暴露到公网。Webhook 主密钥、GitHub App 私钥和数据库口令不要交给 Web 容器。
 
 ## 四、验收脚本
@@ -114,8 +102,8 @@ docker compose -f compose.external.yaml down
 `tests/acceptance/external-mysql.sh` 是自包含的真实 Docker Compose / MySQL 验收脚本，需要本机已安装 Docker、Docker Compose v2、Node 24 和 `openssl`，并已缓存默认镜像 `mysql:8.4.7`（可用 `TONGQI_TEST_MYSQL_IMAGE` 覆盖为已有的固定镜像）。脚本会：
 
 1. 用唯一随机名字创建隔离 Docker 网络和独立 MySQL 8.4 容器，创建空数据库和仅有上述库级权限的 `tongqi` 用户，复制其 `public_key.pem` 并通过只读挂载和 `MYSQL_SERVER_PUBLIC_KEY_FILE` 提供给同契。
-2. 用 `compose.external.yaml` 启动外部模式栈，确认 Compose 只有 `server`/`web`、没有 `db`，容器环境没有 `MYSQL_SOCKET`，从空库迁移后经 Web 入口完成注册、建项目、开会话、写任务/范围/消息并读回。
-3. 停止并重新启动外部栈（外部 MySQL 保持运行），重新登录读回数据、再次写入，并核对迁移数量不重复、应用日志不含随机生成的口令或 Hook 密钥。
+2. 用 `compose.external.yaml` 启动外部模式栈，确认 Compose 只有 `server`/`web`、没有 `db`，容器环境没有 `MYSQL_SOCKET`，从空库迁移后经 Web 代理完成安装和管理员绑定。只有隔离测试栈挂载模拟 GitHub 的脚本。邀请管理员本人，批准测试仓库，经 GitHub 模拟登录和目录同步后开会话，写任务、范围和消息并读回。
+3. 移除安装口令再重建外部栈（外部 MySQL 保持运行），用同一个 GitHub 账号重新登录并核对管理员身份，读回数据、再次写入，检查迁移数量不重复及应用日志未泄漏生成的口令或密钥。
 4. 再用 `compose.yaml` 启动内置 MySQL/socket 栈，写入后停止并重启整个内置栈，验证默认路径迁移、socket 连接和数据卷持久化未退化。
 
-脚本只清理自己创建的随机网络、MySQL 容器、Compose 项目、项目和卷；失败时也只按本次记录的随机名称清理，不触碰其他容器、卷或仓库 `.env`。
+脚本只清理自己创建的随机网络、MySQL 容器、Compose 项目、测试镜像和卷；失败时也只按本次记录的随机名称清理，不触碰其他容器、卷或仓库 `.env`。

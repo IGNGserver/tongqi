@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { ensure, fail, Fault } from "../../packages/coordination/errors.ts";
 import { transaction } from "../../packages/database/db.ts";
+import type { Setup } from "./setup.ts";
 import type { Integration } from "./github.ts";
 import { directoryEvent } from "./directory.ts";
 import { appDelivery } from "../../packages/github/delivery.ts";
@@ -24,8 +25,8 @@ async function bytes(req: IncomingMessage, limit = 1024 * 1024) {
   }
   return Buffer.concat(chunks);
 }
-async function read(req: IncomingMessage) {
-  const raw = await bytes(req);
+async function read(req: IncomingMessage, limit?: number) {
+  const raw = await bytes(req, limit);
   try {
     return JSON.parse(raw.toString());
   } catch {
@@ -82,8 +83,9 @@ function sameHost(req: IncomingMessage) {
   }
 }
 
-export function server(pool: Pool, clock: () => number = Date.now, app?: Integration) {
-  const call = service(pool, clock, app);
+export function server(pool: Pool, clock: () => number = Date.now, initial?: Integration, wizard?: Setup) {
+  const active = async () => initial ?? (await wizard?.active());
+  const call: Service = async (...args) => service(pool, clock, await active())(...args);
   const http = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
@@ -95,7 +97,19 @@ export function server(pool: Pool, clock: () => number = Date.now, app?: Integra
       }
       ensure(sameHost(req), "FORBIDDEN");
       ensure(req.method === "POST", "NOT_FOUND");
+      const setupPath = /^\/v1\/setup\/([a-z]+)$/.exec(req.url ?? "");
+      if (setupPath) {
+        const body = await read(req, 4096);
+        if (wizard) {
+          res.end(JSON.stringify(await wizard.request(setupPath[1], body, req.headers.origin ?? "")));
+        } else {
+          ensure(setupPath[1] === "status", "NOT_FOUND");
+          res.end(JSON.stringify(initial ? { phase: "configured" } : { phase: "locked", reason: "keys" }));
+        }
+        return;
+      }
       if (req.url === "/hooks/github/app") {
+        const app = await active();
         ensure(app, "NOT_FOUND");
         res.end(
           JSON.stringify(

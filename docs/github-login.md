@@ -1,12 +1,39 @@
 # 同契 GitHub 登录、项目同步与迁移
 
-本说明适用于数据库迁移 `006_hub_admissions.sql` 及之后的中枢。旧文档中有关密码、手动创建项目、添加仓库和分配角色的操作在本版本停用。原有部署文件、发版流程和 MySQL 连接配置保持原样。
+本版新增迁移 `007_hub_setup.sql`，用于保存安装进度和加密的 App 配置。从 006 升级时保留已有用户、管理员和准入记录。旧文档中有关密码、手动创建项目、添加仓库和分配角色的操作在本版本停用。已通过只读 JSON 配置的实例保留原有登录与准入，请直接阅读[原有配置](#原有配置)。
+
+## 首次安装
+
+使用全新的专用数据库。版本包执行 `sh ./init-env.sh`，外部 MySQL 加参数 `external`。源码构建副本使用 `sh deploy/release/init-env.sh`。脚本在当前目录创建私有 `.env` 或 `.env.external`，不会覆盖原文件。部署后按以下顺序操作。
+
+1. **检查访问地址。** 在受信任的 HTTPS 域名根路径打开 Web。反向代理保留原始 Host、Origin、签名头、请求正文和 WebSocket 升级头。让浏览器能返回同源 `/github/manifest` 与 `/github/callback`，让 GitHub 能向 `/hooks/github/app` 投递。代理、监控和错误追踪均应关闭回调查询串、请求头、请求体和响应体日志。避免录屏和公开调试输出。
+2. **验证部署者。** 仅在可信设备的私有编辑器中查看环境文件，将 `TONGQI_SETUP_TOKEN` 的值填入本站向导。不要把文件、密钥或 `docker compose config` 展开内容发给他人。安装授权仅在当前页面内存中保留，有效期 30 分钟。未取得部署者授权的访客无法启动注册或认领本站。
+3. **注册 GitHub App。** 用将担任中枢管理员的个人账号登录 GitHub，保留同契标签页，在新窗口按 [GitHub Manifest 流程](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)确认名称、只读权限和回调地址，在 10 分钟内返回。服务端向 GitHub 兑换并加密保存凭据，无需手动复制 App 私钥或客户端密钥。
+4. **核对注册人并登录。** 返回原标签页，用同一个人账号完成 GitHub 授权。中枢核对 GitHub 返回的个人所有者数字 ID 和本次 OAuth 的用户数字 ID，相同才完成配置、建立唯一的管理员绑定并登录。向导只接受个人名下新注册的 App。组织名和组织 ID 不能证明是哪位个人完成了注册。组织仓库仍能安装这个公开 App，已有组织名下的 App 可继续用下文的只读配置。
+5. **进入中枢。** 点击「进入中枢」，在空项目页核对管理员身份并按下节邀请成员和批准仓库。完成后向导关闭，可移除环境文件中的 `TONGQI_SETUP_TOKEN` 并按原参数重新运行 Compose 的 `up`。**保留服务端 `TONGQI_SETUP_KEY` 并与数据库分开备份**，重启、升级和恢复时都需要它。不要再次挂载 JSON 配置。
+
+### 安装口令、会话与重启
+
+- `TONGQI_SETUP_TOKEN` 是部署者在安装完成前使用的口令。每次成功验证只保留最新页面的安装授权。刷新后重输口令，选择「返回验证部署」会撤销本次会话。要撤回或更换口令，更新环境文件并用相同 Compose 参数重新创建所有 server 实例。旧页面不能再继续。完成绑定后，即便保留原口令也无法再次安装。
+- 在 GitHub 注册后，需等同契显示「确认中枢管理员」才表示凭据已由服务端加密保存。在原 HTTPS 地址重试或重启可恢复这一步。待确认配置从兑换成功起有效 **24 小时**，重新输入口令不会延长。到期立即停止接受验证，服务启动、每小时维护或下次验证部署者时清除这份密文。已确认的 App 不受这个期限影响。
+- `TONGQI_SETUP_KEY` 只给 server，用于加密配置。已有待确认或正式配置时，缺少密钥、换错密钥或密文损坏会阻止启动。恢复匹配的备份和密钥后再启动。已采用只读 JSON 的实例即使尚无用户，后续移除挂载也不会重新开放向导。
+
+### 卡住时如何处理
+
+| 状况 | 处理 |
+|---|---|
+| HTTPS 或密钥检查未通过 | 先检查域名、证书与代理转发。确认 server 容器获得 `TONGQI_SETUP_TOKEN` 和 `TONGQI_SETUP_KEY` 两个互不相同的 64 字符十六进制值。已有环境文件不会自动补字段。仅在从未启动注册的空库上，用密钥管理器分别生成两个 32 字节随机数，按十六进制格式填写缺项。用原参数重新运行 Compose 的 `up`，回到向导重新检查。 |
+| 关闭窗口、取消授权、回调超时或账号不符 | 回到原标签页，选择「停止等待」作废本次挑战，再重新发起未完成的步骤。刷新或授权失效后在原 HTTPS 地址重新输入安装口令。已有待确认的注册时，用登记的个人账号继续登录，无需再建 App。 |
+| GitHub 已创建应用，同契却没有显示待确认信息 | 先回到原站点刷新，重新验证安装口令。若仍停在「注册应用」，说明本站没有可恢复的凭据。核实 GitHub 中的应用后清理误建项，再从向导重新发起。不要复制回调链接、私钥或授权码。 |
+| 完成登录时网络中断 | 刷新页面。若已显示正常登录页，用注册应用的个人账号重新登录，核对管理员身份。若仍是向导，重新验证口令后继续。 |
+| 需要更换注册人或注册名称冲突 | 命名冲突时在 GitHub 修改名称。已进入账号核对步骤时，选择「重新注册」可清除待确认的注册并重来。在 GitHub 侧核实并自行处理之前创建的 App，避免重复使用名称。清除本地待确认记录不会删除 GitHub 上的 App。 |
+| 已有用户或项目、旧配置缺失或凭据解密失败 | 恢复原 JSON 文件或与当前数据库匹配的服务端密钥。不要清空数据库、重新生成密钥或尝试通过向导更换管理员。 |
 
 ## 独立站点与准入
 
 每个站点独占一套数据库、密钥和 GitHub.com App。跨个人与组织使用时，运营者选择 [Public 可见性](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private)，无需上架 Marketplace。任何人都可能在 GitHub 端安装。本站仅接纳管理员明确核准的数字 ID。数据库里已有其他 App 的准入时，服务拒绝启动。不要把同一个 App 给多个站点共用。
 
-1. 运营者先按下节建立唯一的中枢管理员。在空项目页或「项目与凭据」展开「管理本站准入」。以可信渠道核对用户数字 ID 和拟接入仓库所属的个人或组织数字 ID，分别邀请每个成员，包括需要协作的管理员本人。用户可以属于多个归属范围。未获邀请的普通人无法取得本站登录或 CLI 码。邀请本身不授予项目角色。
+1. 中枢管理员在空项目页或「项目与凭据」展开「管理本站准入」。以可信渠道核对用户数字 ID 和拟接入仓库所属的个人或组织数字 ID，分别邀请每个成员，包括需要协作的管理员本人。用户可以属于多个归属范围。未获邀请的普通人无法取得本站登录或 CLI 码。邀请本身不授予项目角色。
 2. 个人仓库所有者或组织管理员点击「选择仓库并安装 GitHub App」，选择目标账号和 Only select repositories。申请组织 Members 需要组织所有者处理首次安装。具体审批依 [GitHub 组织策略](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party)。普通成员无需安装。不要交付任何密钥。
 3. 仓库管理者通过可信渠道提交安装 ID、归属账号 ID、仓库 ID。安装 ID 可在 GitHub 安装设置页面核对，仓库管理者可用自己的已认证终端运行 `gh api repos/OWNER/REPO --jq '[.owner.id,.id]'` 查看归属和仓库 ID，个人运行 `gh api user --jq .id` 核对本人 ID。运营者核对后逐仓批准，安装与具体仓库在同一条记录中生效。没有全账号通配授权，新增仓库、重装换 ID 都要分别审核。更换绑定需先撤销旧批准。
 4. 管理员点击「重新同步 GitHub 权限」。成员以自己的账号重新登录。启用 SAML 的组织先建立有效 SSO 会话。登录仅临时使用用户令牌，按已批准的安装核验 [用户实际可访问的仓库](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token)。核验成功的个人证明最多有效 8 小时，与目录检查分开计时。证明过期后网页、CLI、Agent、MCP 及关联的事件写入均暂停，需本人再次 OAuth。CLI 换码、心跳和目录刷新不会续期。
@@ -14,14 +41,16 @@
 
 本站管理员只维护准入清单。GitHub 端安装、组织审批和协作者管理均由各自管理者操作。当前版本通过站外渠道核验申请，没有站内委托审批或自动邀请。服务器和数据库运维者仍有基础设施级访问能力。请勿接入无法接受这一信任边界的仓库。
 
-## 上线前的准备
+## 原有配置
+
+已部署的只读配置继续使用原 `TONGQI_GH_CONFIG_FILE` 和 `compose.github.yaml`，不需要向导密钥。不要在同一站点混用两种配置。
 
 1. 核对已有 GitHub.com App。用户授权回调为 Web 同源 HTTPS 的 `/github/callback`，JSON Webhook 为 `/hooks/github/app`。安装与登录分开，关闭安装期间自动申请用户授权。代理保留 Host、Origin、签名头、原始正文和 WebSocket 升级头。关闭回调查询串、认证头、请求体和响应体日志。
 2. 目录同步使用只读 Metadata。组织团队事件需要只读 Members。原有 PR 补同步还使用 Pull requests、Checks、Commit statuses、Actions 只读权限。服务拒绝超出上述清单或有写权限的配置。为个人和组织分别核对安装权限及选中的仓库。参见 [GitHub 协作者接口](https://docs.github.com/en/rest/collaborators/collaborators)、[安装仓库清单](https://docs.github.com/en/rest/apps/installations)和[事件权限](https://docs.github.com/en/webhooks/webhook-events-and-payloads)。
 3. 除安装和授权生命周期外，订阅可用的 repository、member、membership、organization、team、team_add 事件。继续保留 pull_request、check_run、workflow_run、status。团队变动经协作者清单重新计算，用户可能仍有其他授权来源。
 4. 沿用 `TONGQI_GH_CONFIG` 所指的只读 JSON 文件，由密钥管理器提供。值均为字符串。必填键为 `TONGQI_GH_APP_ID`、`TONGQI_GH_SLUG`、`TONGQI_GH_CLIENT_ID`、`TONGQI_GH_CLIENT_SECRET`、`TONGQI_GH_PRIVATE_KEY`、`TONGQI_GH_WEBHOOK_SECRET`、`TONGQI_GH_CALLBACK`。私钥为至少 2048 位 RSA PEM，Webhook 使用独立的至少 32 字符随机密钥。不要将文件交给浏览器或放进仓库。缺少配置时无法新登录，`TONGQI_REGISTRATION` 不再开启密码入口。
 
-### 建立首位可信管理员
+### 只读配置下建立首位可信管理员
 
 由操作员通过受信任的独立渠道核实指定人员及其 GitHub 数字用户 ID。在上述文件增加 `TONGQI_GH_BOOTSTRAP_ID`，值为该正整数的十进制字符串。让指定人员通过 GitHub 登录，在“项目与凭据”或空项目页核对显示的 ID 和“中枢管理员”。查验 `github_hub_admin` 的唯一记录和 `github_audit` 中的 `admin.bootstrap`，随后移除配置中的引导项并重新加载服务。其他人先登录不会获得管理员身份。更改引导值不会覆盖已有管理员。未指定该项时不会自动选人。
 
@@ -82,4 +111,4 @@ GitHub 用户撤销授权和仓库协作者变化是独立的。用户撤权事�
 
 ## 验证
 
-使用 Node 24 和隔离依赖运行 `node --test tests/admissions.test.ts tests/identity.test.ts tests/contract.test.ts tests/rules.test.ts`。身份测试使用内存 SQLite 适配器、进程内 HTTP、模拟 GitHub OAuth 和 REST、签名事件及模拟 WebSocket。它不验证 MySQL 的锁和 DDL。可在具备 Docker 的隔离测试环境运行 `node --test tests/service.test.ts tests/github-app.test.ts` 复核 MySQL 和网络行为。前端运行 `npm --prefix apps/web test`，本地模拟回调的浏览器用例位于 `apps/web/tests/e2e.mjs`。生产服务没有测试登录入口。
+使用 Node 24 和隔离依赖运行 `node --test tests/setup.test.ts tests/admissions.test.ts tests/identity.test.ts tests/contract.test.ts tests/rules.test.ts`。身份测试使用内存 SQLite 适配器、进程内 HTTP、模拟 GitHub OAuth 和 REST、签名事件及模拟 WebSocket。它不验证 MySQL 的锁和 DDL。可在具备 Docker 的隔离测试环境运行 `node --test tests/service.test.ts tests/github-app.test.ts` 复核 MySQL 和网络行为。前端运行 `npm --prefix apps/web test`，本地模拟回调的浏览器用例位于 `apps/web/tests/e2e.mjs`。在有 Docker 的独立构建副本设置 `CHROMIUM_PATH` 并运行 `bash tests/acceptance/compose.sh`，通过真实 Web 首页和模拟 GitHub 检查首次安装、重启恢复、错误账号拒绝和正常登录。另可运行 `bash tests/acceptance/external-mysql.sh` 检查两种数据库部署。生产服务没有测试登录入口。
