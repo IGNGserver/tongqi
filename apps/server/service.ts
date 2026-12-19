@@ -1,3 +1,4 @@
+import { approvedMember } from "../../packages/database/admissions.ts";
 import { freshness } from "../../packages/github/directory.ts";
 import { identity, isIdentityCall } from "./identity.ts";
 import { randomUUID } from "node:crypto";
@@ -102,7 +103,9 @@ async function execute(db: DB, c: Call, token: string, mcp: boolean, clock: () =
       projects: await db.rows(
         `SELECT p.id projectId,p.name,m.role FROM projects p
          JOIN members m ON m.project_id=p.id JOIN github_projects g ON g.project_id=p.id
-         WHERE m.user_id=? AND g.status='active' AND g.checked_at>0 AND g.checked_at>? ORDER BY p.name`,
+         JOIN github_users u ON u.user_id=m.user_id ${approvedMember}
+         WHERE hp.expires>? AND m.user_id=? AND g.status='active' AND g.checked_at>0 AND g.checked_at>? ORDER BY p.name`,
+        clock(),
         userId,
         clock() - freshness,
       ),

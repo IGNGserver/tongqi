@@ -359,6 +359,10 @@ test("human logout/expiry invalidate the entire login across projects, not indep
     await denied("heartbeat", ui.token, p, "UNAUTHENTICATED");
     await denied("heartbeat", b.token, { projectId: board.project.projectId }, "FORBIDDEN");
     await db.pool.execute("UPDATE github_projects SET checked_at=? WHERE project_id=?",[now,board.project.projectId]);
+    // The repository scan alone cannot renew the user's OAuth evidence.
+    await denied("heartbeat", b.token, { projectId: board.project.projectId }, "FORBIDDEN");
+    await db.pool.execute("UPDATE hub_proofs SET expires=? WHERE repo_id=(SELECT repo_id FROM github_projects WHERE project_id=?)",
+      [now+3600_000,board.project.projectId]);
     await call("heartbeat", b.token, { projectId: board.project.projectId });
     await call("open_session", agent.token, { projectId: board.project.projectId, ...device });
   } finally {
@@ -370,14 +374,22 @@ test("GitHub-only login and directory on MySQL", async () => {
   await githubFlow(db.pool);
 });
 
-function github(
+async function github(
   hook: Response<"issue_webhook">,
   event: string,
   fields: object,
   delivery = randomUUID(),
   key = hook.secret,
 ) {
-  const body = JSON.stringify({ repository: { full_name: repo }, ...fields });
+  const binding = await transaction(db.pool, (sql) =>
+    sql.one<{ repo_id: number; account_id: number }>(
+      `SELECT g.repo_id,g.account_id FROM github_projects g
+       JOIN github_hooks h ON h.project_id=g.project_id WHERE h.id=?`,
+      hook.hookId,
+    ),
+  );
+  const repository = { full_name: repo, id: binding?.repo_id, owner: { id: binding?.account_id } };
+  const body = JSON.stringify({ repository, ...fields });
   const signature = "sha256=" + createHmac("sha256", key).update(body).digest("hex");
   return fetch(url + "/hooks/github/" + hook.hookId, {
     method: "POST",

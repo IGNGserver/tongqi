@@ -13,8 +13,20 @@ export function fixtures(pool: Pool, clock: () => number) {
       const id = randomUUID();
       await db.run("INSERT INTO users VALUES (?,?,'','')", id, username);
       await db.run("INSERT INTO github_users VALUES (?,?,?,1)", githubId, id, username);
+      await db.run("INSERT INTO hub_users VALUES (?,42)", githubId);
       return { ...(await grantLogin(db, id, clock())), username, githubId };
     });
+  const proof = async (db: import("../packages/database/db.ts").DB, projectId: string, userId: string) => {
+    await db.run(
+      `INSERT INTO hub_proofs SELECT u.github_id,42,45,g.repo_id,?
+      FROM github_projects g JOIN github_users u ON u.user_id=? WHERE g.project_id=?
+      ON DUPLICATE KEY UPDATE expires=?`,
+      clock() + 8 * 3600_000,
+      userId,
+      projectId,
+      clock() + 8 * 3600_000,
+    );
+  };
   const project = (userId: string, repo: string, repoId = ++next) =>
     transaction(pool, async (db) => {
       const projectId = randomUUID();
@@ -29,6 +41,11 @@ export function fixtures(pool: Pool, clock: () => number) {
         repo,
         clock(),
       );
+      await db.run(
+        "INSERT INTO hub_repositories(app_id,repo_id,installation_id,account_id) VALUES (45,?,198,42)",
+        repoId,
+      );
+      await proof(db, projectId, userId);
       return { projectId };
     });
   const role = (p: { projectId: string }, userId: string, role: "admin" | "developer" | null) =>
@@ -39,6 +56,7 @@ export function fixtures(pool: Pool, clock: () => number) {
         p.projectId,
         userId,
       );
+      if (role) await proof(db, p.projectId, userId);
       await syncMember(db, p.projectId, userId, old?.role ?? null, role, clock());
     });
   return { account, project, role };

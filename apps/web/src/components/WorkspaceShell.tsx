@@ -962,7 +962,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
               <Body1>正在加载项目列表…</Body1>
             </div>
           ) : projects.length === 0 ? (
-            <Body1>没有可访问的项目。安装获批后请重新同步，公开可见或只读权限不足以加入项目。</Body1>
+            <Body1>没有可访问的项目。请确认成员及仓库准入、GitHub 分诊以上权限和组织 SSO，获批后请重新登录。</Body1>
           ) : loadingContext && !context ? (
             <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 24 }}>
               <Spinner size="small" />

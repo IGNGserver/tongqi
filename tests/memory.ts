@@ -4,12 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import type { Pool } from "mysql2/promise";
 
-export function memoryDatabase() {
+export function memoryDatabase(seedLegacy?: (db: DatabaseSync) => void) {
   const db = new DatabaseSync(":memory:");
   const dir = new URL("../packages/database/migrations/", import.meta.url);
   for (const file of readdirSync(dir)
     .filter((f) => f.endsWith(".sql"))
     .sort()) {
+    if (file === "006_hub_admissions.sql") seedLegacy?.(db);
     const sql = readFileSync(new URL(file, dir), "utf8")
       .replace(/,\s*INDEX \w+ \([^)]*\)/g, "")
       .replaceAll("BIGINT AUTO_INCREMENT PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")

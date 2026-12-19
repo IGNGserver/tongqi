@@ -157,7 +157,23 @@ export function client(c: AppConfig, send: Transport, timeout = 45000) {
         await response.body?.cancel();
         return fail("FORBIDDEN");
       }
-      return (await response.json()) as unknown;
+      const data: unknown = await response.json();
+      // A truncated non-final page must never look like a complete snapshot.
+      if (
+        path.includes("per_page=100") &&
+        /rel="?next"?(?:[,;\s]|$)/i.test(response.headers.get("link") ?? "")
+      ) {
+        if (Array.isArray(data)) ensure(data.length === 100, "CONFLICT");
+        else {
+          const page = Number(new URL(api + path).searchParams.get("page"));
+          const { repositories, total_count } = verified(
+            z.object({ repositories: z.array(z.unknown()), total_count: z.int() }),
+            data,
+          );
+          ensure(repositories.length === 100 && total_count > page * 100, "CONFLICT");
+        }
+      }
+      return data;
     } catch {
       return fail("FORBIDDEN");
     }
@@ -191,12 +207,22 @@ export function client(c: AppConfig, send: Transport, timeout = 45000) {
     const person = verified(user, await request("/user", access_token));
     return { person, access_token };
   }
-  async function authorize(repo: string, code: string, state: string): Promise<Identity> {
+  async function authorize(
+    repo: string,
+    code: string,
+    state: string,
+    expected: Pick<Identity, "installation_id" | "repo_id" | "account_id" | "github_user">,
+  ): Promise<Identity> {
     const { person, access_token } = await exchange(code, state);
+    ensure(person.id === expected.github_user, "FORBIDDEN");
     const located = await locate(repo);
     const { i } = located;
+    ensure(i.id === expected.installation_id && i.account.id === expected.account_id, "FORBIDDEN");
     const info = verified(repoSchema, await request("/repos/" + repo, access_token));
-    ensure(info.full_name.toLowerCase() === repo && info.owner.id === i.account.id, "FORBIDDEN");
+    ensure(
+      info.id === expected.repo_id && info.full_name.toLowerCase() === repo && info.owner.id === i.account.id,
+      "FORBIDDEN",
+    );
     // A public repo can be visible via /repos even without a user installation grant.
     let granted = false;
     for (let page = 1; page <= 10; page++) {
@@ -266,9 +292,12 @@ export function client(c: AppConfig, send: Transport, timeout = 45000) {
   return {
     authorize,
     access,
-    login: async (code: string, state: string) => (await exchange(code, state)).person,
+    async login(code: string, state: string) {
+      const { person, access_token } = await exchange(code, state);
+      return { person, read: (path: string) => request(path, access_token) };
+    },
     appRead: (path: string) => request(path, jwt(c)),
-    async directoryReader(id: number) {
+    async directoryReader(id: number, repoId?: number) {
       const result = verified(
         z.object({
           token,
@@ -277,6 +306,7 @@ export function client(c: AppConfig, send: Transport, timeout = 45000) {
         }),
         await request("/app/installations/" + id + "/access_tokens", jwt(c), {
           permissions: { metadata: "read" },
+          ...(repoId ? { repository_ids: [repoId] } : {}),
         }),
       );
       ensure(Date.parse(result.expires_at) > Date.now(), "FORBIDDEN");

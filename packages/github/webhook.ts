@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { approvedMember } from "../database/admissions.ts";
 import { freshness } from "./directory.ts";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
@@ -49,16 +51,31 @@ export async function webhook(
       id,
     );
     ensure(hook, "NOT_FOUND");
-    ensure(
-      await db.one(
-        `SELECT repo_id FROM github_projects WHERE project_id=? AND repo=?
-      AND status='active' AND checked_at>?`,
-        p,
-        hook.repo,
-        clock() - freshness,
-      ),
-      "FORBIDDEN",
+    const target = await db.one<{ repo_id: number; account_id: number }>(
+      `SELECT g.repo_id,g.account_id FROM github_projects g JOIN github_users u ON u.user_id=? AND u.active=1
+      JOIN members m ON m.project_id=g.project_id AND m.user_id=u.user_id
+      ${approvedMember} WHERE hp.expires>? AND m.role IN ('admin','owner') AND g.project_id=? AND g.repo=?
+      AND g.status='active' AND g.checked_at>0 AND g.checked_at>?`,
+      hook.owner_id,
+      clock(),
+      p,
+      hook.repo,
+      clock() - freshness,
     );
+    ensure(target, "FORBIDDEN");
+    if (event !== "ping") {
+      const payload = z
+        .object({
+          repository: z.object({
+            id: z.int().positive(),
+            owner: z.object({ id: z.int().positive() }),
+          }),
+        })
+        .safeParse(raw);
+      ensure(payload.success, "FORBIDDEN");
+      const { id, owner } = payload.data.repository;
+      ensure(id === target.repo_id && owner.id === target.account_id, "FORBIDDEN");
+    }
     const prior = await db.rows<{ fingerprint: string }>(
       `SELECT fingerprint FROM github_deliveries
       WHERE hook_id=? AND (delivery=? OR fingerprint=?) FOR UPDATE`,

@@ -80,7 +80,12 @@ const appLink = obj({
 });
 const githubId = z.int().positive();
 const transfer = obj({repoId:githubId, ownerId:githubId});
+const personScope = obj({githubId, ownerId:githubId});
+const repositoryScope = obj({installationId:githubId, ownerId:githubId, repoId:githubId});
 export const input = {
+  list_hub_admissions: obj({}),
+  set_hub_user: personScope.extend({allow:z.boolean()}),
+  set_hub_repository: repositoryScope.extend({allow:z.boolean()}),
   start_github_login: obj({}),
   finish_github_login: obj({state:appState, binding:appState, code:z.string().min(1).max(512)}),
   github_status: obj({}),
@@ -123,6 +128,9 @@ export const input = {
 
 const signedIn = access.extend({ username: label });
 export const output = {
+  list_hub_admissions: obj({ users:personScope.array(), repositories:repositoryScope.array() }),
+  set_hub_user: ok,
+  set_hub_repository: ok,
   start_github_login: obj({state:appState,binding:appState,authorizeUrl:z.url()}),
   finish_github_login: signedIn,
   github_status: obj({
