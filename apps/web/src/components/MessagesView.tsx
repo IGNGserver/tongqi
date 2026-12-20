@@ -285,6 +285,7 @@ export function MessagesView({
           style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
         >
           <TabList
+            className="tq-tab-list"
             selectedValue={filter}
             onTabSelect={(_, d) => setFilter(d.value as typeof filter)}
             aria-label="筛选协作消息"

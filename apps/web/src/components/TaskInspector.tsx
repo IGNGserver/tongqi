@@ -459,6 +459,7 @@ export function TaskInspector({
       ) : null}
 
       <TabList
+        className="tq-tab-list"
         selectedValue={innerTab}
         onTabSelect={(_, d) => setInnerTab(d.value as typeof innerTab)}
         aria-label="任务详情分区"
