@@ -295,10 +295,12 @@ try {
   actor = owner;
   phase = "verified owner";
   await button("验证 GitHub 账号").click();
-  await button("进入中枢").click();
-  const panel = page.getByRole("heading", { name: /GitHub 仓库与权限 · 中枢管理员/ });
+  await page.getByTestId("setup-enter-btn").click();
+  const panel = page.getByTestId("onboarding-heading");
   await panel.waitFor();
-  await page.getByText("管理本站准入").waitFor();
+  assert.equal(await page.getByRole("navigation", { name: "看板导航" }).count(), 0);
+  await page.getByTestId("onboarding-step-1-next").click();
+  await page.getByTestId("hub-admissions").waitFor();
   assert.deepEqual(
     (await admin()).map((row) => row.github_id),
     [owner.id],
@@ -311,8 +313,8 @@ try {
   await checkStorage();
   phase = "normal GitHub login";
   const loggedOut = page.waitForResponse(origin + "/v1/logout");
-  await page.getByRole("button", { name: /用户菜单/ }).click();
-  await button("退出").click();
+  await page.getByTestId("user-menu-trigger").click();
+  await page.getByTestId("user-menu-signout").click();
   assert.equal((await loggedOut).status(), 200);
   actor = { ...owner, id: 735 };
   await button("使用 GitHub 登录").click();

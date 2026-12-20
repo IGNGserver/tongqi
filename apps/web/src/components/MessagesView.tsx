@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import {
-  Badge,
   Body1,
   Button,
   Caption1,
@@ -11,7 +10,6 @@ import {
   Field,
   MessageBar,
   MessageBarBody,
-  MessageBarTitle,
   Select,
   Subtitle2,
   Tab,
@@ -21,15 +19,15 @@ import {
 import {
   ArrowReply20Regular,
   Chat20Regular,
-  Send20Regular,
-  ShieldError20Regular
+  Send20Regular
 } from "@fluentui/react-icons";
 import type { Context, Member, Message, MessageKind, Session, Task } from "@/lib/protocol";
 import {
   formatRelativeTime,
   formatUtcTime,
   isSessionOnlineAt,
-  MESSAGE_KIND_META
+  MESSAGE_KIND_META,
+  messageKindPillClass
 } from "@/lib/presence";
 
 interface MessagesViewProps {
@@ -69,15 +67,16 @@ export function MessagesView({
   const sessionsById = new Map<string, Session>(context.sessions.map((s) => [s.sessionId, s]));
   const membersById = new Map<string, Member>(context.members.map((m) => [m.userId, m]));
   const tasksById = new Map<string, Task>(context.tasks.map((t) => [t.taskId, t]));
+  const messagesById = new Map<string, Message>(context.messages.map((m) => [m.messageId, m]));
 
   const otherSessions = context.sessions.filter((s) => s.sessionId !== context.sessionId);
 
   function formatSessionName(sid: string) {
     const s = sessionsById.get(sid);
-    if (!s) return `会话 ${sid.slice(0, 8)}`;
+    if (!s) return "成员设备";
     const m = membersById.get(s.userId);
     const online = isSessionOnlineAt(s, nowMs);
-    return `${m?.username ?? s.userId.slice(0, 8)} · ${s.device}/${s.harness} (${online ? "在线" : "离线"})`;
+    return `${m?.username ?? "成员"} · ${s.device}（${online ? "在线" : "离线"}）`;
   }
 
   const filtered = [...context.messages]
@@ -96,20 +95,20 @@ export function MessagesView({
     e.preventDefault();
     setFormErr(null);
     if (!hasActivePanelSession) {
-      setFormErr("请先在“设备与会话”开启当前面板会话，再发布协作消息或决策。");
+      setFormErr("请先点击右上角“开启协作”，再发送消息或记录结论。");
       return;
     }
     const trimmed = text.trim();
     if (!trimmed) {
-      setFormErr("消息内容不能为空");
+      setFormErr("请填写内容。");
       return;
     }
     if (kind === "decision" && !taskId) {
-      setFormErr("协作决策须关联任务，并对项目成员公开");
+      setFormErr("拍板结论需要关联一个任务。");
       return;
     }
     if (kind === "ask" && !toSessionId) {
-      setFormErr("提问（ask）必须指定另一目标会话");
+      setFormErr("提问需要选择一位成员设备。");
       return;
     }
     const ok = await onSendMessage({
@@ -130,7 +129,7 @@ export function MessagesView({
     setReplyErr(null);
     const trimmed = replyText.trim();
     if (!trimmed) {
-      setReplyErr("回复内容不能为空");
+      setReplyErr("请填写回复内容。");
       return;
     }
     const ok = await onSendMessage({
@@ -147,33 +146,33 @@ export function MessagesView({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <MessageBar intent="info">
-        <MessageBarBody>
-          <MessageBarTitle>非可信协作记录声明</MessageBarTitle>
-          同契不是模型聊天网页。此处所有同步、提问、回复与决策均为人类/会话间的协作备忘文本，<strong>绝不会被中枢解析为可执行指令、权限授予或自动回复</strong>。私信仅对参与会话可见；快照展示最近 100 条可见记录。
-        </MessageBarBody>
-      </MessageBar>
-
-      <Card className="tq-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <Chat20Regular style={{ color: "var(--tq-accent)" }} />
-          <Subtitle2 as="h2">发布协作记录 / 决策</Subtitle2>
+    <div className="tq-stack-lg">
+      <Card className="tq-card tq-stack-sm" style={{ padding: 18, gap: 12 }}>
+        <div className="tq-stack-xs" style={{ gap: 4 }}>
+          <div className="tq-row">
+            <Chat20Regular style={{ color: "var(--tq-accent)" }} />
+            <Subtitle2 as="h2">发消息或记结论</Subtitle2>
+          </div>
+          <Caption1 className="tq-muted" data-testid="messages-safety-note">
+            这里的消息仅作团队备忘，不会被系统当作指令自动执行。
+          </Caption1>
         </div>
+
         {!hasActivePanelSession ? (
-          <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-            当前处于只读观察模式；开启 Web 面板会话后即可发送同步通知（fyi）、向指定会话提问（ask）或记录协作决策（decision）。
+          <Caption1 className="tq-secondary">
+            当前为只读模式；开启协作后即可同步进展、拍板结论或向成员提问。
           </Caption1>
         ) : (
-          <form onSubmit={handleSend} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <form onSubmit={handleSend} className="tq-stack-sm" style={{ gap: 12 }}>
             {formErr ? (
               <MessageBar intent="error" role="alert">
                 <MessageBarBody>{formErr}</MessageBarBody>
               </MessageBar>
             ) : null}
             <div className="tq-form-row">
-              <Field label="记录类型" required>
+              <Field label="类型" required>
                 <Select
+                  data-testid="message-kind-select"
                   value={kind}
                   onChange={(e) => {
                     if (e.target.value === "decision") {
@@ -184,19 +183,19 @@ export function MessagesView({
                   }}
                   disabled={busy}
                 >
-                  <option value="fyi">同步通知 (fyi)</option>
-                  <option value="decision">协作决策 (decision)</option>
-                  <option value="ask">点对点提问 (ask · 须选目标会话)</option>
+                  <option value="fyi">同步一下</option>
+                  <option value="decision">拍板结论</option>
+                  <option value="ask">向某人提问</option>
                 </Select>
               </Field>
-              <Field label={kind === "ask" ? "目标会话（必选）" : "定向私信会话（可选，留空为广播）"} required={kind === "ask"}>
+              <Field label={kind === "ask" ? "发给谁" : "可见范围"} required={kind === "ask"}>
                 <Select
                   value={toSessionId}
                   onChange={(e) => setToSessionId(e.target.value)}
                   disabled={busy || kind === "decision"}
                 >
                   <option value="">
-                    {kind === "ask" ? "请选择要提问的会话…" : "项目广播（所有成员可见）"}
+                    {kind === "ask" ? "请选择要提问的成员…" : "全员可见"}
                   </option>
                   {otherSessions.map((s) => (
                     <option key={s.sessionId} value={s.sessionId}>
@@ -205,9 +204,14 @@ export function MessagesView({
                   ))}
                 </Select>
               </Field>
-              <Field label={kind === "decision" ? "关联任务（必选）" : "关联任务（可选）"} required={kind === "decision"}>
-                <Select value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={busy}>
-                  <option value="">不关联特定任务</option>
+              <Field label={kind === "decision" ? "关联任务" : "关联任务（可选）"} required={kind === "decision"}>
+                <Select
+                  data-testid="message-task-select"
+                  value={taskId}
+                  onChange={(e) => setTaskId(e.target.value)}
+                  disabled={busy}
+                >
+                  <option value="">不关联任务</option>
                   {context.tasks.map((t) => (
                     <option key={t.taskId} value={t.taskId}>
                       {t.title}
@@ -216,18 +220,25 @@ export function MessagesView({
                 </Select>
               </Field>
             </div>
-            <Field label="正文（纯协作文本，不执行命令）" required>
+            <Field label="内容" required>
               <Textarea
+                data-testid="message-text-input"
                 value={text}
                 onChange={(_, d) => setText(d.value)}
                 rows={2}
-                placeholder="例如：游标缺失时统一读取第一页；下游导航面板可先按此契约并行开发。"
+                placeholder="例如：游标为空时统一返回第一页，大家可以先按这个约定开发。"
                 disabled={busy}
               />
             </Field>
             <div>
-              <Button type="submit" appearance="primary" icon={<Send20Regular />} disabled={busy}>
-                提交协作记录
+              <Button
+                type="submit"
+                appearance="primary"
+                data-testid="send-message-btn"
+                icon={<Send20Regular />}
+                disabled={busy}
+              >
+                发送
               </Button>
             </div>
           </form>
@@ -236,33 +247,28 @@ export function MessagesView({
 
       {replyingTo ? (
         <Card
-          className="tq-card"
+          className="tq-card tq-stack-sm"
           style={{
             padding: 18,
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-            borderColor: "var(--tq-accent, var(--colorBrandStroke1))"
+            borderColor: "var(--tq-accent)"
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <Subtitle2 as="h3">回复来自 {formatSessionName(replyingTo.sessionId)} 的提问</Subtitle2>
+          <div className="tq-row-between">
+            <Subtitle2 as="h3">回复 {formatSessionName(replyingTo.sessionId)}</Subtitle2>
             <Button size="small" appearance="subtle" onClick={() => setReplyingTo(null)}>
               取消
             </Button>
           </div>
           <div className="tq-inner-surface" style={{ padding: 10 }}>
-            <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-              原提问：{replyingTo.text}
-            </Caption1>
+            <Caption1 className="tq-secondary">原问题：{replyingTo.text}</Caption1>
           </div>
           {replyErr ? (
-            <MessageBar intent="error">
+            <MessageBar intent="error" role="alert">
               <MessageBarBody>{replyErr}</MessageBarBody>
             </MessageBar>
           ) : null}
-          <form onSubmit={handleSubmitReply} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <Field label="回复内容（每个提问仅允许收件会话回复一次）" required>
+          <form onSubmit={handleSubmitReply} className="tq-stack-xs" style={{ gap: 8 }}>
+            <Field label="回复内容" required>
               <Textarea
                 value={replyText}
                 onChange={(_, d) => setReplyText(d.value)}
@@ -279,66 +285,55 @@ export function MessagesView({
         </Card>
       ) : null}
 
-      <Card className="tq-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
-        <div
-          className="tq-section-head"
-          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
+      <Card className="tq-card tq-stack-md" style={{ padding: 18 }}>
+        <TabList
+          className="tq-tab-list"
+          selectedValue={filter}
+          onTabSelect={(_, d) => setFilter(d.value as typeof filter)}
+          aria-label="筛选消息"
         >
-          <TabList
-            className="tq-tab-list"
-            selectedValue={filter}
-            onTabSelect={(_, d) => setFilter(d.value as typeof filter)}
-            aria-label="筛选协作消息"
-          >
-            <Tab value="all">
-              <span className="tq-tabular">全部 ({context.messages.length})</span>
-            </Tab>
-            <Tab value="needs_reply">
-              <span className="tq-tabular">待我回复 ({pendingCount})</span>
-            </Tab>
-            <Tab value="decision">
-              <span className="tq-tabular">协作决策 ({decisionCount})</span>
-            </Tab>
-            <Tab value="private">点对点私信</Tab>
-          </TabList>
-        </div>
+          <Tab value="all">
+            <span className="tq-tabular">全部 ({context.messages.length})</span>
+          </Tab>
+          <Tab value="needs_reply">
+            <span className="tq-tabular">待我回复 ({pendingCount})</span>
+          </Tab>
+          <Tab value="decision">
+            <span className="tq-tabular">结论 ({decisionCount})</span>
+          </Tab>
+          <Tab value="private">私信</Tab>
+        </TabList>
         <Divider />
 
         {filtered.length === 0 ? (
-          <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>当前筛选下暂无协作消息。</Body1>
+          <Body1 className="tq-muted">这里还没有消息。</Body1>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="tq-stack-sm">
             {filtered.map((m) => {
               const meta = MESSAGE_KIND_META[m.kind];
               const linkedTask = m.taskId ? tasksById.get(m.taskId) : undefined;
+              const parentMsg = m.replyTo ? messagesById.get(m.replyTo) : undefined;
+              const replySnippet = parentMsg
+                ? parentMsg.text.length > 20
+                  ? `${parentMsg.text.slice(0, 20)}…`
+                  : parentMsg.text
+                : null;
+
               return (
                 <article
                   key={m.messageId}
-                  className="tq-inner-surface"
-                  style={{
-                    padding: 14,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8
-                  }}
+                  className="tq-inner-surface tq-stack-xs"
+                  style={{ padding: 14, gap: 8 }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <Badge appearance="tint" color={meta.color}>
-                      {meta.label}
-                    </Badge>
+                  <div className="tq-row" style={{ gap: 6 }}>
+                    <span className={messageKindPillClass(m.kind)}>{meta.label}</span>
                     {m.toSessionId ? (
-                      <Badge appearance="tint" color="severe">
-                        私信 → {formatSessionName(m.toSessionId)}
-                      </Badge>
-                    ) : (
-                      <Badge appearance="tint" color="subtle">
-                        项目广播
-                      </Badge>
-                    )}
+                      <span className="tq-pill tq-pill-info">
+                        仅对方可见 → {formatSessionName(m.toSessionId)}
+                      </span>
+                    ) : null}
                     {m.needsReply ? (
-                      <Badge appearance="tint" color="danger">
-                        待你回复
-                      </Badge>
+                      <span className="tq-pill tq-pill-danger">待回复</span>
                     ) : null}
                     {linkedTask ? (
                       <Button
@@ -347,40 +342,32 @@ export function MessagesView({
                         onClick={() => onSelectTask(linkedTask.taskId)}
                         style={{ padding: 0 }}
                       >
-                        任务：{linkedTask.title}
+                        {linkedTask.title}
                       </Button>
                     ) : null}
                     <Caption1
-                      className="tq-tabular"
+                      className="tq-tabular tq-muted"
                       title={formatUtcTime(m.at)}
-                      style={{ marginLeft: "auto", color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}
+                      style={{ marginLeft: "auto" }}
                     >
                       {formatRelativeTime(m.at, nowMs)}
                     </Caption1>
                   </div>
 
-                  <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
+                  <Caption1 className="tq-secondary">
                     来自：{formatSessionName(m.sessionId)}
-                    {m.replyTo ? ` · 回复消息 ${m.replyTo.slice(0, 8)}` : ""}
+                    {m.replyTo ? (replySnippet ? ` · 回复自：「${replySnippet}」` : " · 回复自一条提问") : ""}
                   </Caption1>
 
-                  <Body1 style={{ whiteSpace: "pre-wrap", color: "var(--tq-text, inherit)" }}>{m.text}</Body1>
+                  <Body1 className="tq-text-main" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {m.text}
+                  </Body1>
 
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <Caption1
-                      style={{
-                        color: "var(--tq-text-muted, var(--colorNeutralForeground3))",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 4
-                      }}
-                    >
-                      <ShieldError20Regular style={{ fontSize: 14 }} /> 非可信文本记录
-                    </Caption1>
-                    {m.needsReply && hasActivePanelSession ? (
+                  {m.needsReply && hasActivePanelSession ? (
+                    <div className="tq-row" style={{ justifyContent: "flex-end" }}>
                       <Button
                         size="small"
-                        appearance="primary"
+                        appearance="outline"
                         icon={<ArrowReply20Regular />}
                         onClick={() => {
                           setReplyingTo(m);
@@ -388,10 +375,10 @@ export function MessagesView({
                           setReplyErr(null);
                         }}
                       >
-                        回复此提问
+                        回复
                       </Button>
-                    ) : null}
-                  </div>
+                    </div>
+                  ) : null}
                 </article>
               );
             })}

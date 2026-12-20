@@ -17,17 +17,17 @@ import type { StoredUserAuth } from "@/lib/storage";
 import { AuthView } from "./AuthView";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
-const steps = ["验证部署", "注册应用", "确认账号", "进入中枢"];
-const titles = ["欢迎使用同契", "注册 GitHub App", "确认中枢管理员", "安装完成"];
+const steps = ["验证口令", "连接 GitHub", "绑定管理员", "完成"];
+const titles = ["欢迎使用同契", "注册 GitHub 应用", "确认管理员账号", "安装完成"];
 
 function lockedMessage(reason: SetupStatus["reason"]) {
   switch (reason) {
     case "existing":
-      return "检测到已有的中枢数据，首次安装已关闭。请让部署者恢复原 GitHub App 的配置和密钥后重启服务。";
+      return "检测到已有的数据，首次安装已关闭。请恢复原有配置后重启服务。";
     case "https":
-      return "请使用本站的 HTTPS 地址打开面板，并让部署者检查反向代理是否保留了原始 Host 和 Origin。";
+      return "请使用 HTTPS 网址打开。如已使用 HTTPS 仍提示此问题，请展开下方“部署排障说明”。";
     default:
-      return "安装密钥尚未就绪。请让部署者在 .env 或 .env.external 中为 TONGQI_SETUP_TOKEN 和 TONGQI_SETUP_KEY 分别设置独立的 64 位十六进制随机值，然后重新创建中枢服务。";
+      return "还没有准备好安装口令。请先在部署配置中完成设置后重启服务。";
   }
 }
 
@@ -258,9 +258,8 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
           </header>
 
           {step === 0 && (
-            <p style={{ color: "var(--tq-text-secondary)" }}>
-              先验证部署权限，再到 GitHub
-              注册应用。完成身份核验后，注册应用的个人账号将成为本站唯一的中枢管理员。
+            <p className="tq-secondary">
+              先验证安装口令，再到 GitHub 注册应用。完成后，注册应用的 GitHub 个人账号将成为本站管理员。
             </p>
           )}
 
@@ -271,6 +270,24 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
             </div>
           )}
 
+          {status?.phase === "locked" && (
+            <details className="tq-details">
+              <summary className="tq-details-summary">部署排障说明</summary>
+              <div className="tq-details-body">
+                <p className="setup-hint" style={{ margin: 0 }}>
+                  • 如提示缺少口令：请在部署目录的 <code className="mono">.env</code> 或{" "}
+                  <code className="mono">.env.external</code> 中为{" "}
+                  <code className="mono">TONGQI_SETUP_TOKEN</code> 和{" "}
+                  <code className="mono">TONGQI_SETUP_KEY</code> 分别设置独立的 64 位十六进制随机值，然后重建服务。
+                </p>
+                <p className="setup-hint" style={{ margin: 0 }}>
+                  • 如已使用 HTTPS 仍被拦截：请检查反向代理是否保留了原始{" "}
+                  <code className="mono">Host</code> 和 <code className="mono">Origin</code> 请求头。
+                </p>
+              </div>
+            </details>
+          )}
+
           {status?.phase !== "setup" ? (
             <div className="setup-actions">
               <Button appearance="outline" icon={<ArrowSync20Regular />} onClick={() => recheck()}>
@@ -279,21 +296,22 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
             </div>
           ) : account ? (
             <>
-              <p style={{ color: "var(--tq-text)" }}>
-                <strong>@{account.username}</strong> 已通过 GitHub 验证并绑定为中枢管理员。
+              <p className="tq-text-main">
+                <strong>@{account.username}</strong> 已通过 GitHub 验证并成为本站管理员。
               </p>
-              <p className="setup-note" style={{ color: "var(--tq-text-secondary)" }}>
-                接下来，在「管理本站准入」邀请成员（包括自己）。安装应用后按仓库批准权限，再同步 GitHub 权限。
+              <p className="setup-note tq-secondary">
+                接下来，按引导在 GitHub 安装应用、添加自己和目标仓库，就能进入看板。
               </p>
               <div className="setup-actions">
                 <Button
                   appearance="primary"
                   size="large"
+                  data-testid="setup-enter-btn"
                   icon={<ArrowRight20Regular />}
                   iconPosition="after"
                   onClick={() => onAuthenticated(account)}
                 >
-                  进入中枢
+                  开始接入项目
                 </Button>
               </div>
             </>
@@ -345,11 +363,10 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
             <>
               {app ? (
                 <>
-                  <p style={{ color: "var(--tq-text-secondary)" }}>
-                    请用注册应用的个人账号登录 GitHub。只有数字 ID 一致才会绑定管理员。待确认配置保留 24
-                    小时。
+                  <p className="tq-secondary">
+                    请用注册应用的同一个 GitHub 个人账号登录确认。待确认配置保留 24 小时。
                   </p>
-                  <div className="setup-note" style={{ display: "grid", gap: 4 }}>
+                  <div className="setup-note tq-stack-xs">
                     <div>
                       <strong>@{app.login}</strong> ·{" "}
                       <span className="tq-tabular">GitHub ID {app.githubId}</span>
@@ -367,12 +384,11 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                 </>
               ) : (
                 <>
-                  <p style={{ color: "var(--tq-text-secondary)" }}>
-                    在 GitHub 使用将担任管理员的个人账号，输入应用名称并确认创建。回调地址、Webhook
-                    和只读权限已填好。
+                  <p className="tq-secondary">
+                    请在 GitHub 使用将担任管理员的个人账号确认创建应用，权限与回调地址已自动填好。
                   </p>
-                  <p className="setup-note" style={{ color: "var(--tq-text-secondary)" }}>
-                    请选择个人账号注册。此应用对外公开，之后也能安装到组织仓库。本站仍按邀请和逐仓审批开放访问。
+                  <p className="setup-note tq-secondary">
+                    请选择个人账号注册，创建后同样可以安装到组织仓库。本站仍按允许名单控制访问。
                   </p>
                 </>
               )}
@@ -394,7 +410,7 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                       disabled={busy}
                       onClick={() => leave(session)}
                     >
-                      {app ? "返回验证部署" : "返回上一步"}
+                      返回上一步
                     </Button>
                     {app && (
                       <Button appearance="subtle" disabled={busy} onClick={() => reset(session)}>

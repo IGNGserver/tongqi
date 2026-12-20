@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import {
-  Badge,
   Body1,
   Body2,
   Button,
@@ -44,10 +43,14 @@ import {
 } from "@/lib/protocol";
 import {
   CHECKS_META,
+  checksPillClass,
   CONFLICT_META,
+  conflictPillClass,
   isTaskLeaseActiveAt,
   MERGE_META,
+  mergePillClass,
   PROGRESS_META,
+  progressPillClass,
   SCOPE_KIND_LABELS
 } from "@/lib/presence";
 import { TaskInspector } from "./TaskInspector";
@@ -59,6 +62,7 @@ interface TasksBoardProps {
   hasActivePanelSession: boolean;
   selectedTaskId: string | null;
   onSelectTask: (taskId: string | null) => void;
+  onOpenSessions?: () => void;
   onStartTask: (payload: {
     title: string;
     planned?: Scope[];
@@ -93,6 +97,7 @@ export function TasksBoard({
   hasActivePanelSession,
   selectedTaskId,
   onSelectTask,
+  onOpenSessions,
   onStartTask,
   onClaimTask,
   onHandoffTask,
@@ -107,6 +112,9 @@ export function TasksBoard({
   const [progressFilter, setProgressFilter] = useState<"all" | TaskProgress>("all");
   const [mergeFilter, setMergeFilter] = useState<"all" | MergeState>("all");
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [mobileView, setMobileView] = useState<"list" | "detail">(
+    selectedTaskId ? "detail" : "list"
+  );
 
   // Start task form state
   const [newTitle, setNewTitle] = useState("");
@@ -151,14 +159,14 @@ export function TasksBoard({
     setCreateErr(null);
     const title = newTitle.trim();
     if (!title) {
-      setCreateErr("任务标题不能为空");
+      setCreateErr("请填写任务名称");
       return;
     }
     const repoToUse = initScopeRepo || context.repos[0] || "";
     const planned: Scope[] = [];
     if (initScopePath.trim()) {
       if (!repoToUse) {
-        setCreateErr("请先在“项目与凭据”中登记仓库，再填写计划范围");
+        setCreateErr("请先在“项目设置”中接入仓库，再填写要改的文件");
         return;
       }
       const s: Scope = { repo: repoToUse, kind: initScopeKind, path: initScopePath.trim() };
@@ -173,7 +181,7 @@ export function TasksBoard({
     const bindings: Binding[] = [];
     if (initBranch.trim() || initSha.trim()) {
       if (!repoToUse) {
-        setCreateErr("请先登记仓库，再填写分支绑定");
+        setCreateErr("请先接入仓库，再关联分支");
         return;
       }
       const b: Binding = {
@@ -204,40 +212,29 @@ export function TasksBoard({
       setInitPr("");
       setShowCreateForm(false);
       onSelectTask(createdId);
+      setMobileView("detail");
     }
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <Card
-        className="tq-card"
-        style={{ padding: 16, display: "flex", flexDirection: "column", gap: 0 }}
-      >
-        <div
-          className="tq-section-head"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            flexWrap: "wrap"
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1, minWidth: 220 }}>
+    <div className="tq-stack-lg">
+      <Card className="tq-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 0 }}>
+        <div className="tq-section-head">
+          <div className="tq-row" style={{ flex: 1, minWidth: 220 }}>
             <Input
-              aria-label="搜索任务标题、分支或文件路径"
-              contentBefore={<Search20Regular style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }} />}
+              aria-label="搜索任务名、分支或文件"
+              contentBefore={<Search20Regular className="tq-muted" />}
               value={search}
               onChange={(_, d) => setSearch(d.value)}
-              placeholder="按任务名、分支、PR 或路径筛选…"
-              style={{ flex: 1, minWidth: 200 }}
+              placeholder="搜索任务名、分支或文件…"
+              style={{ flex: 1, minWidth: 180 }}
             />
             <Select
-              aria-label="按开发进度筛选"
+              aria-label="按任务进度筛选"
               value={progressFilter}
               onChange={(e) => setProgressFilter(e.target.value as "all" | TaskProgress)}
             >
-              <option value="all">全部开发进度</option>
+              <option value="all">全部进度</option>
               {ALL_PROGRESS_STATES.map((p) => (
                 <option key={p} value={p}>
                   {PROGRESS_META[p].label}
@@ -250,23 +247,35 @@ export function TasksBoard({
               onChange={(e) => setMergeFilter(e.target.value as "all" | MergeState)}
             >
               <option value="all">全部合并状态</option>
-              <option value="open">未合入 (open)</option>
-              <option value="waiting">等待前置 (waiting)</option>
-              <option value="merged">已合入 (merged)</option>
+              <option value="open">未合并</option>
+              <option value="waiting">等待前置</option>
+              <option value="merged">已合并</option>
             </Select>
           </div>
+
           <Button
             appearance={showCreateForm ? "secondary" : "primary"}
+            data-testid="new-task-btn"
             icon={showCreateForm ? <Dismiss20Regular /> : <Add20Regular />}
             disabled={!hasActivePanelSession || busy}
             aria-expanded={showCreateForm}
             aria-controls="tq-create-task-panel"
-            title={hasActivePanelSession ? "创建并由当前面板会话认领新任务" : "请先在“设备与会话”开启面板会话"}
             onClick={() => setShowCreateForm((v) => !v)}
           >
-            {showCreateForm ? "收起新建" : "新建并认领任务"}
+            {showCreateForm ? "收起" : "新建任务"}
           </Button>
         </div>
+
+        {!hasActivePanelSession ? (
+          <div className="tq-row" style={{ marginTop: 10 }}>
+            <Caption1 className="tq-muted">当前为只读模式。</Caption1>
+            {onOpenSessions ? (
+              <Button size="small" appearance="outline" onClick={onOpenSessions}>
+                开启协作
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         <div
           id="tq-create-task-panel"
@@ -278,79 +287,115 @@ export function TasksBoard({
           <div className="tq-drawer-inner">
             <Divider style={{ margin: "14px 0" }} />
             <div className="tq-inner-surface" style={{ padding: 16 }}>
-              <form onSubmit={handleCreateSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <form onSubmit={handleCreateSubmit} className="tq-stack-sm" style={{ gap: 12 }}>
+                <div className="tq-row">
                   <TaskListSquareLtr20Regular style={{ color: "var(--tq-accent)" }} />
-                  <Subtitle2 as="h3">新建并认领任务 (start_task)</Subtitle2>
+                  <Subtitle2 as="h3">新建任务</Subtitle2>
                 </div>
                 {createErr ? (
                   <MessageBar intent="error" role="alert">
                     <MessageBarBody>{createErr}</MessageBarBody>
                   </MessageBar>
                 ) : null}
-                <Field label="任务标题" required>
-                  <Input
-                    value={newTitle}
-                    onChange={(_, d) => setNewTitle(d.value)}
-                    placeholder="例如 分页接口与游标契约"
-                    disabled={busy}
-                  />
-                </Field>
+
                 <div className="tq-form-row">
-                  <Field label="初始计划范围仓库（可选）">
-                    <Select
-                      value={initScopeRepo || context.repos[0] || ""}
-                      onChange={(e) => setInitScopeRepo(e.target.value)}
-                      disabled={busy || context.repos.length === 0}
-                    >
-                      {context.repos.length === 0 ? (
-                        <option value="">暂无已登记仓库</option>
-                      ) : (
-                        context.repos.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))
-                      )}
-                    </Select>
-                  </Field>
-                  <Field label="初始范围类型">
-                    <Select
-                      value={initScopeKind}
-                      onChange={(e) => setInitScopeKind(e.target.value as ScopeKind)}
-                      disabled={busy}
-                    >
-                      {SCOPE_KINDS.map((k) => (
-                        <option key={k} value={k}>
-                          {SCOPE_KIND_LABELS[k]}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="初始计划路径 / 资源名（可选）">
+                  <Field label="任务名称" required>
                     <Input
+                      data-testid="new-task-title"
+                      value={newTitle}
+                      onChange={(_, d) => setNewTitle(d.value)}
+                      placeholder="例如：优化分页加载体验"
+                      disabled={busy}
+                    />
+                  </Field>
+                  <Field label="打算改的文件（可选）">
+                    <Input
+                      data-testid="new-task-scope-path"
                       value={initScopePath}
                       onChange={(_, d) => setInitScopePath(d.value)}
-                      placeholder="例如 src/api/list.ts"
+                      placeholder="例如：src/api/list.ts"
                       disabled={busy}
                     />
                   </Field>
                 </div>
-                <div className="tq-form-row">
-                  <Field label="开发分支（可选）">
-                    <Input value={initBranch} onChange={(_, d) => setInitBranch(d.value)} placeholder="feature/pages" disabled={busy} />
-                  </Field>
-                  <Field label="目标分支">
-                    <Input value={initTarget} onChange={(_, d) => setInitTarget(d.value)} placeholder="main" disabled={busy} />
-                  </Field>
-                  <Field label="基线 SHA（与分支同填）">
-                    <Input className="tq-tabular" value={initSha} onChange={(_, d) => setInitSha(d.value)} placeholder="abc1234" disabled={busy} />
-                  </Field>
-                  <Field label="PR 编号（可选）">
-                    <Input className="tq-tabular" value={initPr} onChange={(_, d) => setInitPr(d.value)} placeholder="42" disabled={busy} />
-                  </Field>
-                </div>
-                <div style={{ display: "flex", gap: 8, paddingTop: 2 }}>
+
+                <details className="tq-details" data-testid="new-task-advanced">
+                  <summary className="tq-details-summary">
+                    高级：关联 Git 分支、PR 与范围类型（可选）
+                  </summary>
+                  <div className="tq-details-body">
+                    <div className="tq-form-row">
+                      <Field label="所属仓库">
+                        <Select
+                          value={initScopeRepo || context.repos[0] || ""}
+                          onChange={(e) => setInitScopeRepo(e.target.value)}
+                          disabled={busy || context.repos.length === 0}
+                        >
+                          {context.repos.length === 0 ? (
+                            <option value="">暂无已接入仓库</option>
+                          ) : (
+                            context.repos.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))
+                          )}
+                        </Select>
+                      </Field>
+                      <Field label="范围类型">
+                        <Select
+                          value={initScopeKind}
+                          onChange={(e) => setInitScopeKind(e.target.value as ScopeKind)}
+                          disabled={busy}
+                        >
+                          {SCOPE_KINDS.map((k) => (
+                            <option key={k} value={k}>
+                              {SCOPE_KIND_LABELS[k]}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    </div>
+                    <div className="tq-form-row">
+                      <Field label="开发分支">
+                        <Input
+                          value={initBranch}
+                          onChange={(_, d) => setInitBranch(d.value)}
+                          placeholder="feature/pages"
+                          disabled={busy}
+                        />
+                      </Field>
+                      <Field label="目标分支">
+                        <Input
+                          value={initTarget}
+                          onChange={(_, d) => setInitTarget(d.value)}
+                          placeholder="main"
+                          disabled={busy}
+                        />
+                      </Field>
+                      <Field label="起始提交编号">
+                        <Input
+                          className="tq-tabular"
+                          value={initSha}
+                          onChange={(_, d) => setInitSha(d.value)}
+                          placeholder="abc1234"
+                          disabled={busy}
+                        />
+                      </Field>
+                      <Field label="PR 编号">
+                        <Input
+                          className="tq-tabular"
+                          value={initPr}
+                          onChange={(_, d) => setInitPr(d.value)}
+                          placeholder="42"
+                          disabled={busy}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                </details>
+
+                <div className="tq-row" style={{ paddingTop: 2 }}>
                   <Button type="submit" appearance="primary" disabled={busy}>
                     创建并认领
                   </Button>
@@ -365,17 +410,17 @@ export function TasksBoard({
       </Card>
 
       {filteredTasks.length === 0 ? (
-        <Card className="tq-card" style={{ padding: 28, display: "flex", alignItems: "center", gap: 12 }}>
-          <TaskListSquareLtr20Regular style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))", flexShrink: 0 }} />
-          <Body1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-            没有匹配的任务。{hasActivePanelSession ? "点击右上角“新建并认领任务”开始协作。" : "开启面板会话后即可新建或认领任务。"}
+        <Card className="tq-card tq-row" style={{ padding: 28, gap: 12 }}>
+          <TaskListSquareLtr20Regular className="tq-muted" style={{ flexShrink: 0 }} />
+          <Body1 className="tq-secondary">
+            还没有匹配的任务。{hasActivePanelSession ? "点击右上角“新建任务”开始协作。" : "开启协作后就可以新建并认领任务。"}
           </Body1>
         </Card>
       ) : (
-        <div className="tq-split-tasks">
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px" }}>
-              <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))", fontWeight: 600 }}>
+        <div className="tq-split-tasks" data-mobile-view={mobileView}>
+          <div className="tq-tasks-list-col tq-stack-sm">
+            <div className="tq-row-between" style={{ padding: "0 4px" }}>
+              <Caption1 className="tq-tabular tq-muted" style={{ fontWeight: 600 }}>
                 任务队列 · {filteredTasks.length} / {context.tasks.length}
               </Caption1>
               {search.trim() || progressFilter !== "all" || mergeFilter !== "all" ? (
@@ -392,11 +437,7 @@ export function TasksBoard({
                 </Button>
               ) : null}
             </div>
-            <div
-              style={{ display: "flex", flexDirection: "column", gap: 10 }}
-              role="list"
-              aria-label="项目任务列表"
-            >
+            <div className="tq-stack-sm" role="list" aria-label="项目任务列表">
               {filteredTasks.map((task) => {
                 const holder = task.sessionId ? sessionsById.get(task.sessionId) : null;
                 const holderMember = holder ? membersById.get(holder.userId) : null;
@@ -417,66 +458,58 @@ export function TasksBoard({
                     className="tq-task-row-btn"
                     data-selected={isSelected ? "true" : "false"}
                     aria-current={isSelected ? "true" : undefined}
-                    onClick={() => onSelectTask(task.taskId)}
+                    onClick={() => {
+                      onSelectTask(task.taskId);
+                      setMobileView("detail");
+                    }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <div className="tq-row-between">
                       <Body2>
                         <strong>{task.title}</strong>
                       </Body2>
                       {topConflict ? (
-                        <Badge
-                          appearance="tint"
-                          color={CONFLICT_META[topConflict.level].badgeColor}
-                          className="tq-tabular"
-                          icon={<Warning20Regular style={{ fontSize: 13 }} />}
-                        >
-                          {CONFLICT_META[topConflict.level].shortLabel} ({relatedConflicts.length})
-                        </Badge>
+                        <span className={`${conflictPillClass(topConflict.level)} tq-tabular`}>
+                          <Warning20Regular style={{ width: 13, height: 13 }} aria-hidden="true" />
+                          {CONFLICT_META[topConflict.level].shortLabel} {relatedConflicts.length}
+                        </span>
                       ) : null}
                     </div>
 
-                    {/* Independent status badges */}
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      <Badge appearance="tint" color={PROGRESS_META[task.progress].color}>
+                    <div className="tq-row" style={{ gap: 6 }}>
+                      <span className={progressPillClass(task.progress)}>
                         {PROGRESS_META[task.progress].label}
-                      </Badge>
-                      <Badge appearance="tint" color={CHECKS_META[task.checks].color}>
-                        {CHECKS_META[task.checks].label}
-                      </Badge>
-                      <Badge appearance="tint" color={MERGE_META[task.merge].color}>
+                      </span>
+                      {task.checks !== "unknown" ? (
+                        <span className={checksPillClass(task.checks)}>
+                          {CHECKS_META[task.checks].label}
+                        </span>
+                      ) : null}
+                      <span className={mergePillClass(task.merge)}>
                         {MERGE_META[task.merge].label}
-                      </Badge>
+                      </span>
                     </div>
 
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                      <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <div className="tq-row-between">
+                      <Caption1 className="tq-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                         {holder ? (
                           <>
                             <span className={`tq-dot ${leaseFresh ? "tq-dot-online" : "tq-dot-offline"}`} aria-hidden="true" />
                             <span>
-                              {holderMember?.username ?? holder.userId.slice(0, 8)} · {holder.device}/{holder.harness} ({leaseFresh ? "在线持有" : "租约已过期"})
+                              {holderMember?.username ?? "成员"} · {leaseFresh ? "处理中" : "已离线"}
                             </span>
                           </>
                         ) : (
-                          "未认领 / 已释放"
+                          "未认领"
                         )}
                       </Caption1>
-                      <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-                        计划 {task.planned.length} / 实际 {task.actual.length}
-                        {task.blockers.length > 0 ? ` · 阻断 ${task.blockers.length}` : ""}
+                      <Caption1 className="tq-tabular tq-muted">
+                        改 {task.actual.length > 0 ? task.actual.length : task.planned.length} 项
+                        {task.blockers.length > 0 ? ` · 等待 ${task.blockers.length}` : ""}
                       </Caption1>
                     </div>
 
                     {task.bindings.length > 0 ? (
-                      <Caption1
-                        className="mono tq-tabular"
-                        style={{
-                          color: "var(--tq-text-muted, var(--colorNeutralForeground3))",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 5
-                        }}
-                      >
+                      <Caption1 className="mono tq-tabular tq-muted" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                         <Branch20Regular style={{ fontSize: 13, flexShrink: 0 }} />
                         <span>
                           {task.bindings
@@ -491,7 +524,7 @@ export function TasksBoard({
             </div>
           </div>
 
-          <div>
+          <div className="tq-tasks-detail-col">
             {selectedTask ? (
               <TaskInspector
                 context={context}
@@ -499,6 +532,7 @@ export function TasksBoard({
                 nowMs={nowMs}
                 busy={busy}
                 hasActivePanelSession={hasActivePanelSession}
+                onBackMobile={() => setMobileView("list")}
                 onClaimTask={onClaimTask}
                 onHandoffTask={onHandoffTask}
                 onReportProgress={onReportProgress}

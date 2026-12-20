@@ -67,7 +67,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
       if (popup) popup.location.replace(authorizeUrl);
     } catch {
       popup?.close();
-      setMessage("暂时无法开始登录，请联系中枢管理员检查 GitHub App 和回调地址。");
+      setMessage("暂时无法发起登录，请联系站点管理员检查 GitHub 应用设置。");
     } finally {
       setBusy(false);
     }
@@ -128,8 +128,8 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
           <Title2 as="h1" style={{ margin: 0, color: "var(--tq-text)" }}>
             登录同契
           </Title2>
-          <Body1 style={{ color: "var(--tq-text-secondary)", lineHeight: 1.65 }}>
-            本站仅限受邀成员。使用自己的 GitHub 账号登录，访问已获本站批准且你具有分诊或更高权限的仓库。
+          <Body1 className="tq-secondary" style={{ lineHeight: 1.65 }}>
+            使用受邀的 GitHub 账号登录，查看你有权参与的项目。
           </Body1>
         </div>
 
@@ -154,7 +154,13 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
         )}
 
         <div style={{ display: "grid", gap: 10 }}>
-          <Button appearance="primary" size="large" disabled={busy} onClick={() => void login()}>
+          <Button
+            appearance="primary"
+            size="large"
+            data-testid="github-login-btn"
+            disabled={busy}
+            onClick={() => void login()}
+          >
             {busy ? "正在验证…" : url ? "重新开始登录" : "使用 GitHub 登录"}
           </Button>
           {url && (
@@ -195,7 +201,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
             style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2 }}
           />
           <Caption1 style={{ lineHeight: 1.5 }}>
-            授权后回到这个标签页。登录凭据只保存在本次标签页会话中。
+            授权完成后会自动回到这里。关闭标签页后需要重新登录。
           </Caption1>
         </div>
       </div>

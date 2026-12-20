@@ -14,8 +14,8 @@ import type { Response } from "@/lib/protocol";
 
 type Listing = Response<"list_github_apps">;
 type Link = Response<"connect_github_app">;
-const check = { unknown: "未知", pending: "进行中", passed: "通过", failed: "失败" };
-const state = { open: "开放", closed: "已关闭", merged: "已合入" };
+const check = { unknown: "无检查", pending: "检查中", passed: "通过", failed: "失败" };
+const state = { open: "开放", closed: "已关闭", merged: "已合并" };
 
 function prStatePill(s: keyof typeof state): string {
   if (s === "merged") return "tq-pill tq-pill-success";
@@ -108,7 +108,7 @@ export function GithubApp({
             { token }
           );
           update(result);
-          setNotice("已验证并连接。可立即补同步，读取近期 PR 和检查结果。");
+          setNotice("已验证并连接。可立即同步 PR 和检查结果。");
         } catch {
           setNotice("连接失败。请确认当前 GitHub 账号有仓库管理权限，且 App 已获该仓库的只读授权。");
         } finally {
@@ -143,8 +143,8 @@ export function GithubApp({
         const selected = result.pulls.find((r) => r.pr === Number(pr));
         setNotice(
           selected
-            ? `补同步时 #${selected.pr} · ${state[selected.state]} · 检查${check[selected.checks]} · ${selected.sha.slice(0, 8)}`
-            : "已补同步。页面仅显示服务收到的事实。"
+            ? `同步时 #${selected.pr} · ${state[selected.state]} · 检查${check[selected.checks]} · ${selected.sha.slice(0, 8)}`
+            : "已同步完成。"
         );
       }
     } catch {
@@ -253,13 +253,14 @@ export function GithubApp({
               </Field>
             </div>
             <Button
-              appearance="primary"
+              appearance="outline"
               size="small"
+              data-testid="github-app-sync-btn"
               icon={<ArrowSync16Regular />}
               disabled={!list?.slug || busy || (!!pr && (!Number.isSafeInteger(Number(pr)) || Number(pr) < 1))}
               onClick={() => void change(false)}
             >
-              补同步
+              立即同步 PR
             </Button>
           </div>
 
@@ -316,6 +317,7 @@ export function GithubApp({
             <Button
               appearance="subtle"
               size="small"
+              data-testid="github-app-disconnect-btn"
               icon={<LinkDismiss20Regular style={{ width: 16, height: 16 }} />}
               disabled={busy}
               onClick={() => void change(true)}
@@ -391,8 +393,9 @@ export function GithubApp({
             </div>
           ) : (
             <Button
-              appearance="primary"
+              appearance="outline"
               size="small"
+              data-testid="github-app-connect-btn"
               icon={<Link20Regular style={{ width: 16, height: 16 }} />}
               disabled={busy}
               onClick={() => void connect()}

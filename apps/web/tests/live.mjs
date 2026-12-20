@@ -44,11 +44,10 @@ async function call(op, body, token, status = 200) {
   return r.json();
 }
 const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
-const nav = (name) =>
-  page.getByRole("navigation", { name: "看板导航" }).getByRole("button", { name }).click();
+const nav = (testId) => page.getByTestId(testId).click();
 const fill = (placeholder, value) => page.getByPlaceholder(placeholder).fill(value);
 const visible = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
-const synced = () => page.getByTestId("sync-status-badge").filter({ hasText: "实时同步" }).waitFor();
+const synced = () => page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor();
 // This stack has synthetic sessions but no App credentials. Setup stays
 // locked before the seeded session and after logout.
 async function expectLockedWizard(open) {
@@ -66,7 +65,7 @@ try {
   await page.evaluate(user=>sessionStorage.setItem("tongqi.web.userAuth.v1",JSON.stringify(user)),owner);
   await page.reload();
   await synced();
-  await nav(/项目与凭据/);
+  await nav("nav-admin");
   const remote=dev;
   await visible("demo/atlas");
   await visible(dev.username);
@@ -76,17 +75,20 @@ try {
   const p = { projectId };
   const write = () => ({ ...p, requestId: randomUUID() });
   const identity = { device: "lab", harness: "OpenCode" };
-  await fill("例如 workstation-1", identity.device);
-  await fill("例如 Codex / ClaudeCode / OpenCode", identity.harness);
-  await button("签发新的 Agent 凭据").click();
+  await page.getByTestId("admin-tab-agents").click();
+  await page.getByTestId("agent-device-input").fill(identity.device);
+  await page.getByTestId("agent-harness-input").fill(identity.harness);
+  await page.getByTestId("issue-agent-btn").click();
   const agent = (await page.getByTestId("issued-agent-token").innerText()).trim();
   assert.ok(agent.length >= 32);
-  await button("我已妥善保存，立即隐藏").click();
-  await button("签发 Webhook").click();
+  await page.getByTestId("dismiss-agent-token-btn").click();
+  await page.getByTestId("admin-tab-github").click();
+  await page.getByTestId("admin-advanced-integrations").locator("summary").click();
+  await button("开启 Webhook").click();
   const hookSecret = await page.getByTestId("hook-secret").innerText();
   const hookURL = await page.getByText(/^http:.*\/hooks\/github\//).innerText();
   assert.ok(hookURL.startsWith(origin + "/hooks/github/"));
-  await button("隐藏 Webhook 密钥").click();
+  await page.getByTestId("webhook-hide-secret-btn").click();
   async function deliver(event, fields, status = 200) {
     const body = JSON.stringify({ repository, ...fields });
     const signature = "sha256=" + createHmac("sha256", hookSecret).update(body).digest("hex");
@@ -118,14 +120,15 @@ try {
   });
   assert.equal(mismatch.status, 403);
   console.info("Web proxy verified MCP session identity and enforced browser origin");
-  await nav(/设备与会话/);
-  await button("开启本项目 Web 协作会话").click();
-  await visible("面板会话在线");
+  await nav("nav-sessions");
+  await page.getByTestId("open-session-btn").click();
+  await page.getByTestId("panel-session-status").filter({ hasText: "协作中" }).waitFor();
   await synced();
-  await nav(/任务与范围/);
-  await button("新建并认领任务").click();
-  await fill("例如 分页接口与游标契约", "分页接口");
-  await fill("例如 src/api/list.ts", "lib/list.ts");
+  await nav("nav-tasks");
+  await page.getByTestId("new-task-btn").click();
+  await page.getByTestId("new-task-title").fill("分页接口");
+  await page.getByTestId("new-task-scope-path").fill("lib/list.ts");
+  await page.getByTestId("new-task-advanced").locator("summary").click();
   await fill("feature/pages", "feat/list");
   await fill("abc1234", "abc1234");
   await fill("42", "18");
@@ -150,8 +153,7 @@ try {
     context: "unit",
     state: "success",
   });
-  const strip = page.getByLabel("任务独立状态");
-  await strip.getByText("检查通过 (passed)").waitFor();
+  await page.getByTestId("task-status-checks").filter({ hasText: "检查通过" }).waitFor();
   const second = await call("open_session", { ...p, device: "lab2", harness: "Codex" }, remote.token);
   const overlap = await call(
     "start_task",
@@ -160,36 +162,36 @@ try {
   );
   assert.equal(overlap.conflicts[0].level, "warn");
   await visible("导航面板");
-  await nav(/沟通与决策/);
-  await page.getByLabel("记录类型").selectOption("decision");
-  await page.getByLabel("关联任务（必选）").selectOption({ label: "分页接口" });
-  await fill(/游标缺失时统一读取第一页/, "游标为空时返回第一页");
-  await button("提交协作记录").click();
+  await nav("nav-messages");
+  await page.getByTestId("message-kind-select").selectOption("decision");
+  await page.getByTestId("message-task-select").selectOption({ label: "分页接口" });
+  await page.getByTestId("message-text-input").fill("游标为空时返回第一页");
+  await page.getByTestId("send-message-btn").click();
   await visible("游标为空时返回第一页");
-  await nav(/冲突雷达/);
+  await nav("nav-conflicts");
   await visible("lib/list.ts");
   if (process.env.TONGQI_EVIDENCE) {
-    await nav(/总览/);
+    await nav("nav-overview");
     await page.getByLabel("项目协作指标").waitFor();
-    await visible("send_message");
+    await page.getByTestId("activity-feed").getByText("发送了消息或结论").first().waitFor();
     await page.mouse.move(0, 0);
     await page.screenshot({ path: process.env.TONGQI_EVIDENCE, fullPage: true });
   }
   assert.ok(sockets.some((ws) => ws.url().endsWith("/ws")));
-  await nav(/任务与范围/);
-  await page.getByRole("tab", { name: "交接与完成" }).click();
+  await nav("nav-tasks");
+  await page.getByTestId("task-tab-handoff").click();
   await page.getByRole("textbox", { name: /改动总结/ }).fill("增加分页");
-  await fill("贴真实命令与结论", "模拟测试通过");
-  await fill("说明合并顺序、风险或回滚要点", "待合入");
-  await button("提交完成结果并释放租约").click();
-  await strip.getByText("开发完成 (finished)").waitFor();
+  await fill("例如：测试已通过", "模拟测试通过");
+  await fill("例如：无前置依赖，可直接合并", "待合入");
+  await page.getByTestId("finish-task-btn").click();
+  await page.getByTestId("task-status-progress").filter({ hasText: "开发完成" }).waitFor();
   await deliver("pull_request", {
     number: 18,
     pull_request: { ...pr, updated_at: new Date().toISOString(), state: "closed", merged: true },
   });
-  await strip.getByText("已合入 (merged)").waitFor();
+  await page.getByTestId("task-status-merge").filter({ hasText: "已合并" }).waitFor();
   console.info("Signed synthetic PR, CI and merge events reached live browser");
-  await nav(/沟通与决策/);
+  await nav("nav-messages");
   const socket = sockets.findLast((ws) => !ws.isClosed());
   assert.ok(socket);
   const disconnected = socket.waitForEvent("close", { timeout: 8000 });
@@ -204,12 +206,14 @@ try {
   await page.setViewportSize({ width: 375, height: 812 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
   await page.setViewportSize({ width: 1280, height: 860 });
-  await nav(/项目与凭据/);
+  await nav("nav-admin");
   const state = await call("get_context", p, second.token);
   assert.equal(state.tasks.length, 2);
   assert.equal(state.sessions.length, 3);
-  await button("撤销 Webhook").click();
-  await button("签发 Webhook").waitFor();
+  await page.getByTestId("admin-tab-github").click();
+  await page.getByTestId("admin-advanced-integrations").locator("summary").click();
+  await page.getByTestId("webhook-toggle-btn").click();
+  await button("开启 Webhook").waitFor();
   const access = await page.evaluate(
     () => JSON.parse(sessionStorage.getItem("tongqi.web.userAuth.v1")).token,
   );
@@ -218,13 +222,14 @@ try {
     projectId,
   );
   await page.getByLabel("切换当前项目").selectOption(other.projectId);
+  await page.getByTestId("admin-tab-members").click();
   await visible("zz/other");
   assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
   await page.getByLabel("切换当前项目").selectOption(projectId);
   await visible("demo/atlas");
   await expectLockedWizard(async () => {
-    await page.getByRole("button", { name: /用户菜单/ }).click();
-    await button("退出").click();
+    await page.getByTestId("user-menu-trigger").click();
+    await page.getByTestId("user-menu-signout").click();
   });
   await call("list_projects", {}, access, 401);
   await call("get_context", p, panel, 401);

@@ -2,9 +2,7 @@
 
 import React, { useState } from "react";
 import {
-  Badge,
   Body1,
-  Body2,
   Button,
   Caption1,
   Card,
@@ -15,12 +13,18 @@ import {
 import {
   BranchCompare20Regular,
   CheckmarkCircle20Regular,
-  Filter20Regular,
   Warning20Regular
 } from "@fluentui/react-icons";
 import type { ConflictLevel, Context, Member, Session, Task } from "@/lib/protocol";
 import { CONFLICT_LEVELS } from "@/lib/protocol";
-import { CONFLICT_META, isSessionOnlineAt, PROGRESS_META } from "@/lib/presence";
+import {
+  CONFLICT_META,
+  conflictPillClass,
+  isSessionOnlineAt,
+  PROGRESS_META,
+  progressPillClass,
+  SCOPE_KIND_LABELS
+} from "@/lib/presence";
 
 interface ConflictsViewProps {
   context: Context;
@@ -51,62 +55,31 @@ export function ConflictsView({ context, nowMs, onSelectTask }: ConflictsViewPro
     if (!task) return "未知任务";
     if (!task.sessionId) return "未认领";
     const s = sessionsById.get(task.sessionId);
-    if (!s) return `会话 ${task.sessionId.slice(0, 8)}`;
+    if (!s) return "离线成员";
     const u = membersById.get(s.userId);
     const online = isSessionOnlineAt(s, nowMs);
-    return `${u?.username ?? s.userId.slice(0, 8)} · ${s.device}/${s.harness} (${online ? "在线" : "离线"})`;
+    return `${u?.username ?? "成员"} · ${s.device} / ${s.harness}（${online ? "在线" : "离线"}）`;
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <Card
-        className="tq-card"
-        style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
-      >
-        <div
-          className="tq-section-head"
-          style={{
-            display: "flex",
-            alignItems: "flex-start",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 12
-          }}
-        >
-          <div>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+    <div className="tq-stack-lg">
+      <Card className="tq-card tq-stack-md" style={{ padding: 18 }}>
+        <div className="tq-row-between" style={{ alignItems: "flex-start" }}>
+          <div className="tq-stack-xs">
+            <div className="tq-row">
               <BranchCompare20Regular style={{ color: "var(--tq-accent)" }} />
-              <Subtitle2 as="h2">冲突严重度矩阵</Subtitle2>
-              <Badge appearance="tint" color={context.conflicts.length > 0 ? "warning" : "success"} className="tq-tabular">
+              <Subtitle2 as="h2">改动冲突</Subtitle2>
+              <span className={`tq-pill tq-tabular ${context.conflicts.length > 0 ? "tq-pill-warning" : "tq-pill-success"}`}>
                 {context.conflicts.length}
-              </Badge>
+              </span>
             </div>
-            <Caption1
-              style={{
-                color: "var(--tq-text-muted, var(--colorNeutralForeground3))",
-                display: "block",
-                marginTop: 4
-              }}
-            >
-              全局冲突对仅列一次；仅活跃独占资源（exclusive）会阻止写入，其余级别用于提前发现并决定并行或串行整合顺序。
+            <Caption1 className="tq-muted">
+              提前发现哪些任务改到了同一处。只有“独占锁”会阻止同时修改，其余情况请协调好顺序。
             </Caption1>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <Filter20Regular style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }} />
+          {context.repos.length > 1 ? (
             <Select
-              aria-label="按冲突严重度筛选"
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value as "all" | ConflictLevel)}
-            >
-              <option value="all">全部级别 ({context.conflicts.length})</option>
-              {CONFLICT_LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {CONFLICT_META[lvl].label} ({countByLevel.get(lvl) ?? 0})
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="按仓库筛选冲突"
+              aria-label="按仓库筛选"
               value={repoFilter}
               onChange={(e) => setRepoFilter(e.target.value)}
             >
@@ -117,10 +90,18 @@ export function ConflictsView({ context, nowMs, onSelectTask }: ConflictsViewPro
                 </option>
               ))}
             </Select>
-          </div>
+          ) : null}
         </div>
 
-        <div className="tq-inner-surface" style={{ padding: 10, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <div className="tq-inner-surface tq-row" style={{ padding: 10 }}>
+          <Button
+            size="small"
+            appearance={levelFilter === "all" ? "primary" : "outline"}
+            className="tq-tabular"
+            onClick={() => setLevelFilter("all")}
+          >
+            全部：{context.conflicts.length}
+          </Button>
           {CONFLICT_LEVELS.map((lvl) => {
             const meta = CONFLICT_META[lvl];
             const count = countByLevel.get(lvl) ?? 0;
@@ -147,21 +128,21 @@ export function ConflictsView({ context, nowMs, onSelectTask }: ConflictsViewPro
                 setRepoFilter("all");
               }}
             >
-              重置筛选
+              重置
             </Button>
           ) : null}
         </div>
       </Card>
 
       {sorted.length === 0 ? (
-        <Card className="tq-card" style={{ padding: 28, display: "flex", alignItems: "center", gap: 12 }}>
-          <CheckmarkCircle20Regular style={{ color: "var(--tq-pill-success-fg, var(--colorStatusSuccessForeground1))", flexShrink: 0 }} />
-          <Body1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-            当前筛选条件下没有冲突记录。可在任务详情中使用“预检冲突 (check_conflicts)”提前评估拟改动的范围。
+        <Card className="tq-card tq-row" style={{ padding: 28, gap: 12 }}>
+          <CheckmarkCircle20Regular style={{ color: "var(--tq-pill-success-fg)", flexShrink: 0 }} />
+          <Body1 className="tq-secondary">
+            当前没有改动冲突。你可以在任务详情里点击“先检查有没有冲突”，提前确认打算改的文件。
           </Body1>
         </Card>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="tq-stack-md" style={{ gap: 12 }}>
           {sorted.map((conflict, idx) => {
             const meta = CONFLICT_META[conflict.level];
             const taskA = tasksById.get(conflict.taskId);
@@ -170,81 +151,93 @@ export function ConflictsView({ context, nowMs, onSelectTask }: ConflictsViewPro
             const sessionB = taskB?.sessionId ? sessionsById.get(taskB.sessionId) : undefined;
             const onlineA = sessionA ? isSessionOnlineAt(sessionA, nowMs) : false;
             const onlineB = sessionB ? isSessionOnlineAt(sessionB, nowMs) : false;
+            const sameScope =
+              conflict.scope.repo === conflict.otherScope.repo &&
+              conflict.scope.path === conflict.otherScope.path &&
+              conflict.scope.kind === conflict.otherScope.kind &&
+              (conflict.scope.symbol ?? "") === (conflict.otherScope.symbol ?? "");
+
             return (
               <Card
                 key={`${conflict.taskId}-${conflict.otherTaskId}-${conflict.scope.path}-${idx}`}
-                className="tq-card"
-                style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}
+                className="tq-card tq-stack-sm"
+                style={{ padding: 18, gap: 12 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <Warning20Regular style={{ color: "var(--tq-pill-warning-fg, var(--colorPaletteDarkOrangeForeground1))" }} />
-                  <Badge appearance="tint" color={meta.badgeColor}>
-                    {meta.label}
-                  </Badge>
-                  <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-                    {meta.description}
-                  </Caption1>
+                <div className="tq-row">
+                  <Warning20Regular style={{ color: "var(--tq-pill-warning-fg)", flexShrink: 0 }} />
+                  <span className={conflictPillClass(conflict.level)}>{meta.label}</span>
+                  <span className="mono tq-tabular tq-text-main" style={{ fontSize: 13, fontWeight: 600 }}>
+                    {conflict.scope.repo} : {conflict.scope.path}
+                    {conflict.scope.symbol ? `#${conflict.scope.symbol}` : ""}
+                  </span>
+                  <Caption1 className="tq-secondary">· {meta.description}</Caption1>
                 </div>
                 <Divider />
                 <div className="tq-two-col">
-                  <div
-                    className="tq-inner-surface"
-                    style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <Button
-                        size="small"
-                        appearance="secondary"
-                        onClick={() => onSelectTask(conflict.taskId)}
-                      >
-                        任务 A：{taskA?.title ?? conflict.taskId.slice(0, 8)}
-                      </Button>
+                  <div className="tq-inner-surface tq-stack-xs" style={{ padding: 12, gap: 8 }}>
+                    <div className="tq-row">
+                      <span className="tq-text-main" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                        {taskA?.title ?? "任务"}
+                      </span>
                       {taskA ? (
-                        <Badge appearance="tint" color={PROGRESS_META[taskA.progress].color}>
+                        <span className={progressPillClass(taskA.progress)}>
                           {PROGRESS_META[taskA.progress].label}
-                        </Badge>
+                        </span>
                       ) : null}
                     </div>
-                    <Caption1 style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
+                    <Caption1 className="tq-muted" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       {sessionA ? (
                         <span className={`tq-dot ${onlineA ? "tq-dot-online" : "tq-dot-offline"}`} aria-hidden="true" />
                       ) : null}
                       {renderHolder(taskA)}
                     </Caption1>
-                    <Body2 className="mono tq-tabular" style={{ color: "var(--tq-text, inherit)" }}>
-                      [{conflict.scope.kind}] {conflict.scope.repo} :: {conflict.scope.path}
-                      {conflict.scope.symbol ? `#${conflict.scope.symbol}` : ""}
-                    </Body2>
+                    {!sameScope ? (
+                      <Caption1 className="mono tq-tabular tq-secondary">
+                        [{SCOPE_KIND_LABELS[conflict.scope.kind]}] {conflict.scope.repo}:{conflict.scope.path}
+                        {conflict.scope.symbol ? `#${conflict.scope.symbol}` : ""}
+                      </Caption1>
+                    ) : null}
+                    <Button
+                      size="small"
+                      appearance="outline"
+                      onClick={() => onSelectTask(conflict.taskId)}
+                      style={{ alignSelf: "flex-start" }}
+                    >
+                      查看任务
+                    </Button>
                   </div>
 
-                  <div
-                    className="tq-inner-surface"
-                    style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <Button
-                        size="small"
-                        appearance="secondary"
-                        onClick={() => onSelectTask(conflict.otherTaskId)}
-                      >
-                        任务 B：{taskB?.title ?? conflict.otherTaskId.slice(0, 8)}
-                      </Button>
+                  <div className="tq-inner-surface tq-stack-xs" style={{ padding: 12, gap: 8 }}>
+                    <div className="tq-row">
+                      <span className="tq-text-main" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                        {taskB?.title ?? "任务"}
+                      </span>
                       {taskB ? (
-                        <Badge appearance="tint" color={PROGRESS_META[taskB.progress].color}>
+                        <span className={progressPillClass(taskB.progress)}>
                           {PROGRESS_META[taskB.progress].label}
-                        </Badge>
+                        </span>
                       ) : null}
                     </div>
-                    <Caption1 style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
+                    <Caption1 className="tq-muted" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       {sessionB ? (
                         <span className={`tq-dot ${onlineB ? "tq-dot-online" : "tq-dot-offline"}`} aria-hidden="true" />
                       ) : null}
                       {renderHolder(taskB)}
                     </Caption1>
-                    <Body2 className="mono tq-tabular" style={{ color: "var(--tq-text, inherit)" }}>
-                      [{conflict.otherScope.kind}] {conflict.otherScope.repo} :: {conflict.otherScope.path}
-                      {conflict.otherScope.symbol ? `#${conflict.otherScope.symbol}` : ""}
-                    </Body2>
+                    {!sameScope ? (
+                      <Caption1 className="mono tq-tabular tq-secondary">
+                        [{SCOPE_KIND_LABELS[conflict.otherScope.kind]}] {conflict.otherScope.repo}:{conflict.otherScope.path}
+                        {conflict.otherScope.symbol ? `#${conflict.otherScope.symbol}` : ""}
+                      </Caption1>
+                    ) : null}
+                    <Button
+                      size="small"
+                      appearance="outline"
+                      onClick={() => onSelectTask(conflict.otherTaskId)}
+                      style={{ alignSelf: "flex-start" }}
+                    >
+                      查看任务
+                    </Button>
                   </div>
                 </div>
               </Card>
