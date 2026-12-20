@@ -192,7 +192,7 @@ async function execute(
     return {...pre,binding:await verifyBinding(app,req.body,pre.githubId)};
   })() : undefined;
   return transaction(pool,async db => {
-    const s = await lockHub(db,!!write || op === "migration");
+    const s = await lockHub(db,!!write);
     if (projectId) await lockRepo(db,projectId);
     const actor = await identify(db,token,clock(),undefined,true);
     ensure(!actor.agentId && !actor.sessionId,"UNAUTHENTICATED");

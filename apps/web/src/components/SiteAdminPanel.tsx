@@ -88,6 +88,7 @@ export function SiteAdminPanel({
   const [siteNameDraft, setSiteNameDraft] = useState("");
   const [fallbackDraft, setFallbackDraft] = useState(true);
   const [transferTargetId, setTransferTargetId] = useState("");
+  const [transferUsers, setTransferUsers] = useState<SiteUser[]>([]);
 
   const idempotencyRef = useRef(new IdempotentRequestTracker());
 
@@ -149,6 +150,16 @@ export function SiteAdminPanel({
     }
   }, [token, isOwner]);
 
+  const loadTransferCandidates = useCallback(async () => {
+    if (!isOwner) return;
+    try {
+      const res = await listSiteUsers({ enabled: "true", limit: 100 }, { token });
+      setTransferUsers(res.users);
+    } catch (err) {
+      setError(formatErrorForUser(err, [token]));
+    }
+  }, [token, isOwner]);
+
   useEffect(() => {
     if (!canManageSite) return;
     setError(null);
@@ -157,9 +168,9 @@ export function SiteAdminPanel({
     if (tab === "migration") void loadMigration();
     if (tab === "owner" && isOwner) {
       void loadSettings();
-      void loadUsers();
+      void loadTransferCandidates();
     }
-  }, [canManageSite, tab, isOwner, loadMode, loadUsers, loadMigration, loadSettings]);
+  }, [canManageSite, tab, isOwner, loadMode, loadUsers, loadMigration, loadSettings, loadTransferCandidates]);
 
   if (!canManageSite) {
     return (
@@ -335,7 +346,7 @@ export function SiteAdminPanel({
   }
 
   async function handleTransferOwnership() {
-    const candidate = users.find((u) => u.userId === transferTargetId);
+    const candidate = transferUsers.find((u) => u.userId === transferTargetId);
     if (!candidate) return;
     const display = candidate.login ? `@${candidate.login}` : `ID ${candidate.githubId}`;
     if (
@@ -361,7 +372,7 @@ export function SiteAdminPanel({
     }
   }
 
-  const transferableCandidates = users.filter((u) => u.enabled && u.hubRole !== "owner");
+  const transferableCandidates = transferUsers.filter((u) => u.enabled && u.hubRole !== "owner");
 
   return (
     <div className="tq-stack-lg" data-testid="panel-site-admin">

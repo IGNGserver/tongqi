@@ -348,6 +348,7 @@ export function MyReposPanel({
       if (
         auth.origin !== "https://github.com" ||
         auth.pathname !== "/login/oauth/authorize" ||
+        auth.searchParams.get("state") !== start.state ||
         auth.searchParams.get("redirect_uri") !== location.origin + "/github/callback"
       ) {
         throw Error("回调地址校验失败，请检查反向代理配置。");
