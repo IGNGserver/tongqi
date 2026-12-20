@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Body1, Button, Caption1, Subtitle2 } from "@fluentui/react-components";
 import {
+  ArrowLeft16Regular,
   ArrowRight16Regular,
   ArrowSync16Regular,
   BranchFork20Regular,
@@ -13,7 +14,7 @@ import {
   Open16Regular,
   Warning20Regular
 } from "@fluentui/react-icons";
-import { HubAdmissions, type Admissions } from "./HubAdmissions";
+import { HubAdmissions, type Admissions, type AdmissionsDraft } from "./HubAdmissions";
 import { callV1 } from "@/lib/api";
 import type { Response } from "@/lib/protocol";
 
@@ -54,6 +55,12 @@ export function GithubAccount({
 }: GithubAccountProps) {
   const [state, setState] = useState<Status>();
   const [admissions, setAdmissions] = useState<Admissions>();
+  const [admissionDraft, setAdmissionDraft] = useState<AdmissionsDraft>({
+    owner: "",
+    user: "",
+    installation: "",
+    repo: ""
+  });
   const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
   const [step1Done, setStep1Done] = useState(false);
   const initialAutoAdvancedRef = useRef(false);
@@ -541,6 +548,8 @@ export function GithubAccount({
                       myGithubId={state.githubId}
                       data={admissions}
                       onDataChange={setAdmissions}
+                      draft={admissionDraft}
+                      onDraftChange={setAdmissionDraft}
                     />
                   ) : (
                     <Caption1 className="tq-muted">正在读取管理权限…</Caption1>
@@ -552,7 +561,15 @@ export function GithubAccount({
                     </div>
                   ) : null}
 
-                  <div className="tq-row" style={{ justifyContent: "flex-end", paddingTop: 4 }}>
+                  <div className="tq-row-between" style={{ paddingTop: 4 }}>
+                    <Button
+                      appearance="outline"
+                      data-testid="onboarding-step-2-prev"
+                      icon={<ArrowLeft16Regular />}
+                      onClick={() => setActiveStep(1)}
+                    >
+                      上一步
+                    </Button>
                     <Button
                       appearance="primary"
                       data-testid="onboarding-step-2-next"
@@ -599,7 +616,16 @@ export function GithubAccount({
                   <Body1 className="tq-secondary" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
                     点击下方按钮拉取已批准的仓库，完成后会自动进入协作看板。
                   </Body1>
-                  <div className="tq-row">
+                  <div className="tq-row-between">
+                    <Button
+                      appearance="outline"
+                      data-testid="onboarding-step-3-prev"
+                      icon={<ArrowLeft16Regular />}
+                      disabled={busy}
+                      onClick={() => setActiveStep(2)}
+                    >
+                      上一步
+                    </Button>
                     <Button
                       appearance="primary"
                       data-testid="onboarding-sync-btn"
@@ -608,13 +634,6 @@ export function GithubAccount({
                       onClick={() => void run(() => refresh())}
                     >
                       同步仓库并进入看板
-                    </Button>
-                    <Button
-                      appearance="subtle"
-                      disabled={busy}
-                      onClick={() => setActiveStep(2)}
-                    >
-                      返回检查允许名单
                     </Button>
                   </div>
                 </div>

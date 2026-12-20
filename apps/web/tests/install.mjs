@@ -258,7 +258,7 @@ try {
   await page.getByRole("alert").filter({ hasText: /安装口令无效/ }).waitFor();
   assert.equal(await password.inputValue(), "");
   assert.equal((await unlock()).app, null);
-  await button("返回上一步").click();
+  await button("上一步").click();
   assert.equal((await unlock()).app, null);
   phase = "cancelled registration and organization rejection";
   await button("前往 GitHub 注册").click();

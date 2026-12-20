@@ -13,6 +13,12 @@ import { callV1 } from "@/lib/api";
 import type { Response } from "@/lib/protocol";
 
 export type Admissions = Response<"list_hub_admissions">;
+export interface AdmissionsDraft {
+  owner: string;
+  user: string;
+  installation: string;
+  repo: string;
+}
 type Scope = Admissions["users"][number] | Admissions["repositories"][number];
 
 function numeric(value: string) {
@@ -30,6 +36,8 @@ interface HubAdmissionsProps {
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  draft?: AdmissionsDraft;
+  onDraftChange?: (draft: AdmissionsDraft) => void;
 }
 
 export function HubAdmissions({
@@ -42,7 +50,9 @@ export function HubAdmissions({
   onDataChange,
   defaultOpen = false,
   open: controlledOpen,
-  onOpenChange
+  onOpenChange,
+  draft: controlledDraft,
+  onDraftChange
 }: HubAdmissionsProps) {
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isOpen = inline || (controlledOpen ?? internalOpen);
@@ -58,10 +68,19 @@ export function HubAdmissions({
     onDataChange?.(next);
   };
 
-  const [owner, setOwner] = useState("");
-  const [user, setUser] = useState("");
-  const [installation, setInstallation] = useState("");
-  const [repo, setRepo] = useState("");
+  const [internalDraft, setInternalDraft] = useState<AdmissionsDraft>({
+    owner: "",
+    user: "",
+    installation: "",
+    repo: ""
+  });
+  const draft = controlledDraft ?? internalDraft;
+  const updateDraft = (patch: Partial<AdmissionsDraft>) => {
+    const next = { ...draft, ...patch };
+    if (controlledDraft === undefined) setInternalDraft(next);
+    onDraftChange?.(next);
+  };
+  const { owner, user, installation, repo } = draft;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const ownerId = numeric(owner);
@@ -159,7 +178,7 @@ export function HubAdmissions({
               appearance="outline"
               data-testid="fill-my-owner-id"
               disabled={busy}
-              onClick={() => setOwner(String(myGithubId))}
+              onClick={() => updateDraft({ owner: String(myGithubId) })}
             >
               一键填入我的账号 ID
             </Button>
@@ -171,7 +190,7 @@ export function HubAdmissions({
           inputMode="numeric"
           placeholder="个人或组织的数字 ID"
           className="tq-tabular"
-          onChange={(_, v) => setOwner(v.value)}
+          onChange={(_, v) => updateDraft({ owner: v.value })}
         />
         <Caption1 className="tq-muted">
           下方「添加成员」和「添加仓库」共用这个所属账号 ID。
@@ -202,7 +221,7 @@ export function HubAdmissions({
                 appearance="subtle"
                 data-testid="fill-my-user-id"
                 disabled={busy}
-                onClick={() => setUser(String(myGithubId))}
+                onClick={() => updateDraft({ user: String(myGithubId) })}
               >
                 填入我自己
               </Button>
@@ -215,7 +234,7 @@ export function HubAdmissions({
               inputMode="numeric"
               placeholder="成员的 GitHub 数字 ID"
               className="tq-tabular"
-              onChange={(_, v) => setUser(v.value)}
+              onChange={(_, v) => updateDraft({ user: v.value })}
             />
           </label>
           <Button
@@ -258,7 +277,7 @@ export function HubAdmissions({
                 inputMode="numeric"
                 placeholder="安装后地址栏末尾的数字"
                 className="tq-tabular"
-                onChange={(_, v) => setInstallation(v.value)}
+                onChange={(_, v) => updateDraft({ installation: v.value })}
               />
             </label>
             <label className="tq-stack-xs tq-secondary" style={{ fontSize: 13 }}>
@@ -268,7 +287,7 @@ export function HubAdmissions({
                 inputMode="numeric"
                 placeholder="GitHub 仓库的数字 ID"
                 className="tq-tabular"
-                onChange={(_, v) => setRepo(v.value)}
+                onChange={(_, v) => updateDraft({ repo: v.value })}
               />
             </label>
           </div>
