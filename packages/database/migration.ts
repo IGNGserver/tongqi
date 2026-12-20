@@ -5,48 +5,66 @@ import type { DB } from "./db.ts";
 // The guard FK pins the generated value 1, not a particular user. Transferring
 // the owner row to another user leaves it pinned for the whole transaction.
 export async function bindOwnerGuard(db: DB) {
-  if (!(await db.one("SELECT singleton FROM hub_owner_guard WHERE singleton=1 FOR UPDATE")))
-    await db.run("INSERT INTO hub_owner_guard(singleton) VALUES (1)");
+  // A single upsert avoids the empty-table gap-lock deadlock of SELECT-then-INSERT.
+  await db.run(
+    "INSERT INTO hub_owner_guard(singleton) VALUES (1) ON DUPLICATE KEY UPDATE singleton=singleton",
+  );
 }
 
 type Phase = "dual_read" | "new_only" | "rolled_back";
 
 async function state(db: DB, write = false) {
-  const row = await db.one<{ phase: Phase; fallback: number; epoch: number }>(
-    `SELECT schema_phase phase,legacy_fallback_enabled fallback,policy_epoch epoch
+  const row = await db.one<{ phase: Phase; fallback: number; epoch: number; onboarding: number }>(
+    `SELECT schema_phase phase,legacy_fallback_enabled fallback,policy_epoch epoch,
+       onboarding_complete onboarding
      FROM hub_access_settings WHERE singleton=1 FOR ${write ? "UPDATE" : "SHARE"}`,
   );
   ensure(row, "MIGRATION_NOT_READY");
   return row;
 }
 
-// Coverage must hold per identity, repository and proof. Total counts alone
-// could hide a missing grant behind an unrelated, newly authorized identity.
+// Coverage must hold per identity, active repository and effective legacy proof.
+// Total counts alone could hide a missing grant behind an unrelated identity.
 // Explicit edits since the import take precedence over compatibility data.
 async function coverage(db: DB, now: number) {
+  // Inactive prebound identities (pre-005 offline prebind) become members on first
+  // verified login; they cannot access the site before then and must not block cutover.
   const identities = await db.one<{ users: number; missing: number }>(
-    `SELECT COUNT(*) users,COUNT(CASE WHEN m.user_id IS NULL OR (
+    `SELECT COUNT(*) users,COUNT(CASE WHEN u.active=1 AND (m.user_id IS NULL OR (
         m.role='guest' AND m.enabled=TRUE
         AND EXISTS (SELECT 1 FROM hub_users h WHERE h.github_id=u.github_id)
         AND NOT EXISTS (SELECT 1 FROM hub_access_audit a
           WHERE a.subject_user_id=u.user_id AND a.operation='site.role')
-      ) THEN 1 END) missing
+      )) THEN 1 END) missing
      FROM github_users u LEFT JOIN hub_members m ON m.user_id=u.user_id`,
   );
+  // Retired tombstones keep github_projects/hub_repositories rows while their policy
+  // and entries are removed. Count live bindings: a policy-backed project, or an
+  // active legacy-approved project that still needs its policy.
   const repos = await db.one<{ bound: number; covered: number }>(
     `SELECT COUNT(*) bound,COUNT(p.project_id) covered
-     FROM github_projects g JOIN hub_repositories h ON h.app_id=g.app_id AND h.repo_id=g.repo_id
-     LEFT JOIN repo_access_policies p ON p.project_id=g.project_id`,
+     FROM github_projects g
+     LEFT JOIN hub_repositories h ON h.app_id=g.app_id AND h.repo_id=g.repo_id
+     LEFT JOIN repo_access_policies p ON p.project_id=g.project_id
+     WHERE p.project_id IS NOT NULL OR (g.status='active' AND h.repo_id IS NOT NULL)`,
   );
+  // Active proofs are the legacy grants that reconciliation must preserve. Only
+  // count proofs whose legacy invitation/approval tuples match the project, and
+  // ignore ones deliberately removed from the whitelist with an audited delete.
   const grants = await db.one<{ active: number; covered: number }>(
     `SELECT COUNT(*) active,COUNT(e.github_id) covered
-     FROM github_projects g JOIN hub_proofs h ON h.app_id=g.app_id AND h.repo_id=g.repo_id
+     FROM github_projects g
+     JOIN hub_repositories hr ON hr.app_id=g.app_id AND hr.repo_id=g.repo_id
+       AND hr.account_id=g.account_id AND hr.installation_id=g.installation_id
+     JOIN hub_proofs h ON h.app_id=g.app_id AND h.repo_id=g.repo_id AND h.account_id=g.account_id
+     JOIN hub_users hu ON hu.github_id=h.github_id AND hu.account_id=g.account_id
      LEFT JOIN repo_access_entries e
        ON e.project_id=g.project_id AND e.github_id=h.github_id AND e.list_kind='whitelist'
-     WHERE h.expires>? AND NOT EXISTS (
-       SELECT 1 FROM hub_access_audit a WHERE a.project_id=g.project_id
-        AND a.subject_github_id=h.github_id AND a.operation='repo.whitelist.remove'
-     )`,
+     WHERE h.expires>? AND g.status='active'
+       AND NOT EXISTS (
+         SELECT 1 FROM hub_access_audit a WHERE a.project_id=g.project_id
+          AND a.subject_github_id=h.github_id AND a.operation='repo.whitelist.remove'
+       )`,
     now,
   );
   const totals = await db.one<{ owners: number; members: number; policies: number; whitelist: number }>(
@@ -77,7 +95,7 @@ async function coverage(db: DB, now: number) {
 }
 
 export async function migrationStatus(db: DB, now: number) {
-  const { phase, fallback, epoch } = await state(db);
+  const { phase, fallback, epoch, onboarding } = await state(db);
   const { equivalent, counts } = await coverage(db, now);
   const previous = await db.one<{
     sent_at: number;
@@ -88,8 +106,10 @@ export async function migrationStatus(db: DB, now: number) {
     legacyFallbackEnabled: Boolean(fallback),
     counts,
     lastRun: previous ? { ...previous.detail, sentAt: previous.sent_at } : null,
+    // Fresh sites must finish the mandatory access-mode onboarding before cutover.
     canCutover:
-      phase === "dual_read" && equivalent && previous?.detail.epoch === epoch && previous.detail.equivalent,
+      phase === "dual_read" && Boolean(onboarding) && equivalent &&
+      previous?.detail.epoch === epoch && previous.detail.equivalent,
     rollbackNotes: "先暂停写入并核对新增授权，再恢复 dual_read，确认旧表可用后回滚服务。",
   };
 }

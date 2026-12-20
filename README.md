@@ -4,7 +4,7 @@
 
 开发者继续使用自己的 Codex、DSH、OpenCode 等工具。同契让参与同一项目的人和 AI 报备计划触碰的分支、文件或共享接口，看见彼此的进度，在撞车前决定哪些工作可并行，哪些要按顺序整合。
 
-**当前状态** Web、核心、MySQL、CLI、Git 钩子和 MCP 桥已在隔离环境联调。已在两台开发机验证同一中枢的 Codex、DSH、OpenCode 本机接入，以及两个成员通过 MCP 争抢并交接同一条任务。测试未调用真实模型。人类仅用 GitHub 登录；站点按归属邀请成员，逐项批准 App 安装与仓库，再按 GitHub 同步协作权限，原有 harness 的设备和会话认证保留。使用模拟 GitHub 验了登录、目录和撤权，真实托管端安装和投递尚待隔离验收。详见[项目范围](docs/project-scope.md)、[客户端契约与样例](docs/v1.md)和[开发规范](AGENTS.md)。
+**当前状态** Web、核心、MySQL、CLI、Git 钩子和 MCP 桥已在隔离环境联调。已在两台开发机验证同一中枢的 Codex、DSH、OpenCode 本机接入，以及两个成员通过 MCP 争抢并交接同一条任务。测试未调用真实模型。人类仅用 GitHub 登录；站点提供 `public`/`approval`/`private` 三种访问模式与 `guest`/`user`/`hub_admin`/`owner` 角色，按仓库黑名单、白名单和 `min_role` 逐仓判定，并与 GitHub 实际协作权限对账。原有 harness 的设备和会话认证保留。使用模拟 GitHub 验了登录、目录和撤权，真实托管端安装和投递尚待隔离验收。详见[项目范围](docs/project-scope.md)、[客户端契约与样例](docs/v1.md)和[开发规范](AGENTS.md)。
 
 ## 按版本部署
 
@@ -20,7 +20,7 @@ docker compose up --build --wait
 curl -fsS http://127.0.0.1:3000/health
 ```
 
-打开 [Web 面板](http://127.0.0.1:3000)检查服务和安装条件。本地 HTTP 只能查看向导。要注册 App，请先配置可信 HTTPS 入口，再按[GitHub 登录与迁移指南](docs/github-login.md)操作。只向本站向导输入 `TONGQI_SETUP_TOKEN`，`TONGQI_SETUP_KEY` 必须留在服务端并单独备份。从 006 升级到 007 保留现有登录与准入。早于 006 的实例请先备份，迁移 006 会停用旧凭据并暂停项目。管理员在“管理本站准入”按数字 ID 邀请成员并批准仓库，成员重新登录后按 GitHub 实际权限进入项目，之后可在“设备与会话”开启可供 harness 使用的会话。
+打开 [Web 面板](http://127.0.0.1:3000)检查服务和安装条件。本地 HTTP 只能查看向导。要注册 App，请先配置可信 HTTPS 入口，再按[GitHub 登录与迁移指南](docs/github-login.md)操作。只向本站向导输入 `TONGQI_SETUP_TOKEN`，`TONGQI_SETUP_KEY` 必须留在服务端并单独备份。从 006/007 升级到 008 保留现有登录与准入清单：旧库默认 `approval` 模式，未过期且归属一致的旧证明回填为白名单，旧 `hub_users` 成为隐式 `user`，其余已知用户为 `guest`；全新库首次引导由 owner 选择模式。早于 006 的实例请先备份，迁移 006 会停用旧凭据并暂停项目。管理员可在“管理本站准入”继续按数字 ID 邀请成员并批准仓库，或使用站点角色、仓库策略与黑白名单；成员重新登录后按 GitHub 实际权限进入项目，之后可在“设备与会话”开启可供 harness 使用的会话。
 
 可在 .env 设置 TONGQI_WEB_PORT 和 TONGQI_PORT 调整面板和核心的本机端口。仅运行核心可使用 `docker compose -f compose.core.yaml up --build --wait`。MySQL 8.4 使用独立卷，服务经 Unix socket 连接。停止用 `docker compose down`，保留数据。服务不预置账号或项目；本地离线验收由脚本创建合成 GitHub 身份，不需要授权真实仓库。
 

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ensure, fail, Fault } from "../../packages/coordination/errors.ts";
 import { transaction, type DB } from "../../packages/database/db.ts";
 import { client, verified } from "../../packages/github/client.ts";
-import { directory, type Repository, type Roles } from "../../packages/github/directory.ts";
+import { directory, type Admission, type Repository, type Roles } from "../../packages/github/directory.ts";
 import type { Context, Task } from "../../packages/protocol/v1.ts";
 import type { Integration } from "./github.ts";
 import { identify, securityLog, syncMember } from "./access.ts";
@@ -178,10 +178,20 @@ export async function bindRepository(
   const { repo, roles } = verified;
   const legacy = (await lockHub(db, true)).schemaPhase !== "new_only";
   await revision(db);
-  ensure(
-    !(await db.one("SELECT 1 FROM github_projects WHERE repo_id=? FOR UPDATE", repo.id)),
-    "REPO_ALREADY_BOUND",
+  // A retired tombstone (transfer/removal/uninstall) keeps the project UUID, tasks
+  // and audit history but has no policy. A verified re-bind reactivates that project
+  // instead of producing REPO_ALREADY_BOUND forever in new_only.
+  const existing = await db.one<Project>(
+    "SELECT * FROM github_projects WHERE repo_id=? FOR UPDATE",
+    repo.id,
   );
+  if (existing) {
+    const policy = await db.one(
+      "SELECT 1 FROM repo_access_policies WHERE project_id=?",
+      existing.project_id,
+    );
+    ensure(existing.status !== "active" && !policy, "REPO_ALREADY_BOUND");
+  }
   if (legacy) {
     const prior = await db.one<{ account_id: number; installation_id: number }>(
       "SELECT account_id,installation_id FROM hub_repositories WHERE app_id=? AND repo_id=? FOR UPDATE",
@@ -201,7 +211,20 @@ export async function bindRepository(
         repo.owner.id,
       );
   }
-  const { project_id: projectId } = await register(db, appId, repo, now);
+  let projectId: string;
+  if (existing) {
+    projectId = existing.project_id;
+    if (existing.repo !== repo.full_name) await rename(db, existing, repo.full_name, now);
+    await db.run(
+      `UPDATE github_projects SET app_id=?,installation_id=?,account_id=?,repo=?,
+       status='paused',checked_at=0,pending_owner=NULL WHERE project_id=?`,
+      appId,
+      repo.installationId,
+      repo.owner.id,
+      repo.full_name,
+      projectId,
+    );
+  } else projectId = (await register(db, appId, repo, now)).project_id;
   await ensurePolicy(db, projectId, now, "user");
   await applyRoles(db, projectId, roles, now, await people(db));
   await db.run("UPDATE github_projects SET status='active',checked_at=? WHERE project_id=?", now, projectId);
@@ -211,25 +234,51 @@ export async function bindRepository(
 // Continue to scan bound projects after legacy admissions become read-only.
 // Per-user refresh is limited to the caller's invitations/relationships.
 async function bindings(db: DB, appId: number, legacy: boolean, githubId?: number) {
-  if (legacy && !githubId) return approved(db, appId);
   const bound = await db.rows<{ installationId: number; ownerId: number; repoId: number }>(
     `SELECT g.installation_id installationId,g.account_id ownerId,g.repo_id repoId
-     FROM github_projects g JOIN repo_access_policies p ON p.project_id=g.project_id
-     WHERE g.app_id=? AND (? IS NULL OR g.account_id=? OR EXISTS (
-       SELECT 1 FROM members m JOIN github_users u ON u.user_id=m.user_id
-       WHERE m.project_id=g.project_id AND u.github_id=? AND m.role IN ('admin','owner')) OR EXISTS (
-       SELECT 1 FROM repo_access_entries e WHERE e.project_id=g.project_id AND e.github_id=? AND e.list_kind='whitelist'))
-     ORDER BY g.project_id`,
+     FROM github_projects g LEFT JOIN repo_access_policies p ON p.project_id=g.project_id
+     WHERE g.app_id=? AND (
+       (p.project_id IS NOT NULL AND (? IS NULL OR g.account_id=?
+         OR EXISTS (SELECT 1 FROM members m JOIN github_users u ON u.user_id=m.user_id
+           WHERE m.project_id=g.project_id AND u.github_id=? AND m.role IN ('admin','owner'))
+         OR EXISTS (SELECT 1 FROM repo_access_entries e
+           WHERE e.project_id=g.project_id AND e.github_id=? AND e.list_kind='whitelist')))
+       OR (g.status='transfer' AND ? IS NULL)
+     ) ORDER BY g.project_id`,
     appId,
+    githubId ?? null,
     githubId ?? null,
     githubId ?? null,
     githubId ?? null,
     githubId ?? null,
   );
   if (!legacy) return bound;
-  // A new REST binding does not imply a legacy account-wide invitation.
+  // A new REST binding does not imply a legacy account-wide invitation. After a
+  // rollback to dual_read, policy-backed projects bound in new_only must still join
+  // webhook matching and full scans.
   const invitations = await approved(db, appId, githubId);
   return [...new Map([...bound, ...invitations].map((r) => [r.repoId, r])).values()];
+}
+
+// After cutover, legacy re-approval writes to hub_repositories are disabled. A
+// pending ownership transfer still records the new owner in github_projects, so
+// discover that owner's installation directly from the App when confirming.
+async function transferPermit(app: Integration, approval: Approval): Promise<Admission | undefined> {
+  const row = z.object({
+    id: z.int().positive(),
+    app_id: z.int().positive(),
+    account: z.object({ id: z.int().positive() }),
+  });
+  for (let page = 1; page <= 10; page++) {
+    const rows = verified(
+      z.array(row).max(100),
+      await client(app.config, app.send).appRead(`/app/installations?per_page=100&page=${page}`),
+    );
+    const hit = rows.find((r) => r.app_id === app.config.appId && r.account.id === approval.ownerId);
+    if (hit) return { installationId: hit.id, ownerId: hit.account.id, repoId: approval.repoId };
+    if (rows.length < 100) break;
+  }
+  return undefined;
 }
 
 // A newer scan or a signed change supersedes any REST reads already in flight.
@@ -296,10 +345,17 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
     return { version, permits, legacy };
   });
   const started = clock();
+  // In new_only an ownership transfer cannot be re-approved through legacy
+  // hub_repositories writes. Discover the new owner's installation instead.
+  const discovered =
+    approval && !legacy && !permits.some((a) => a.repoId === approval.repoId && a.ownerId === approval.ownerId)
+      ? await transferPermit(app, approval)
+      : undefined;
+  const scanPermits = discovered ? [...permits, discovered] : permits;
   const { selected, roles, unavailable, suspended, mismatched } = await directory(
     app.config,
     app.send,
-    permits,
+    scanPermits,
     !!scope || !!approval,
   );
   return transaction(pool, async (db) => {
@@ -310,13 +366,18 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
     ensure(legacy || latest?.revision === version, "CONFLICT");
     const current = legacy
       ? await db.rows<{ repo_id: number; installation_id: number }>(
-          "SELECT repo_id,installation_id FROM hub_repositories WHERE app_id=? AND scan_id=?",
+          `SELECT repo_id,installation_id FROM hub_repositories WHERE app_id=? AND scan_id=?
+           UNION ALL
+           SELECT g.repo_id,g.installation_id FROM github_projects g
+           WHERE g.app_id=? AND EXISTS (SELECT 1 FROM repo_access_policies p WHERE p.project_id=g.project_id)
+             AND NOT EXISTS (SELECT 1 FROM hub_repositories h WHERE h.app_id=g.app_id AND h.repo_id=g.repo_id)`,
           appId,
           version,
+          appId,
         )
-      : permits.map((a) => ({ repo_id: a.repoId, installation_id: a.installationId }));
+      : scanPermits.map((a) => ({ repo_id: a.repoId, installation_id: a.installationId }));
     const valid = new Map(current.map((r) => [r.repo_id, r.installation_id]));
-    ensure(!permits.length || valid.size, "CONFLICT");
+    ensure(!scanPermits.length || valid.size, "CONFLICT");
     const now = clock();
     const projects = await db.rows<Project>(
       "SELECT * FROM github_projects WHERE app_id=? ORDER BY project_id",
@@ -341,6 +402,14 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
           await pause(db, p, now);
           if (!suspended.has(installationId)) {
             await retireProject(db, key, now);
+            await accessAudit(
+              db,
+              now,
+              null,
+              "repo.retire",
+              { before: p.status, after: "paused", reason: "repository.missing" },
+              key,
+            );
             if (legacy) await db.run("DELETE FROM hub_proofs WHERE app_id=? AND repo_id=?", appId, p.repo_id);
           }
         }
@@ -363,6 +432,14 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
         const actor = await hubUser(db, approval.token, now);
         ensure(actor.admin, "FORBIDDEN");
         await securityLog(db, now, "transfer.confirmed", key, actor.userId, String(r.owner.id));
+        await accessAudit(
+          db,
+          now,
+          actor.userId,
+          "github.binding.changed",
+          { before: p.status, after: "active", reason: "transfer.confirmed", ownerId: r.owner.id },
+          key,
+        );
         confirmed = true;
       }
       if (!members) {
@@ -371,7 +448,17 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
       }
       if (r.full_name !== p.repo) await rename(db, p, r.full_name, now);
       // Never carry a link or agent across installation identities.
-      if (p.installation_id !== r.installationId) await retireProject(db, key, now);
+      if (p.installation_id !== r.installationId) {
+        await retireProject(db, key, now);
+        await accessAudit(
+          db,
+          now,
+          null,
+          "repo.retire",
+          { before: p.status, after: "paused", reason: "installation.changed" },
+          key,
+        );
+      }
       await ensurePolicy(db, key, now);
       await applyRoles(db, key, members, now, identities);
       await db.run(
@@ -386,8 +473,9 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
       if (p.status !== "active") await securityLog(db, now, "repository.active", key, null, String(r.id));
     }
     ensure(!approval || confirmed, "CONFLICT");
+    const expected = new Set((legacy ? permits : scanPermits).map((a) => a.repoId)).size;
     return {
-      complete: valid.size === permits.length && unavailable.size === 0 && roles.size === selected.size,
+      complete: valid.size === expected && unavailable.size === 0 && roles.size === selected.size,
     };
   });
 }

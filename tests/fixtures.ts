@@ -59,5 +59,16 @@ export function fixtures(pool: Pool, clock: () => number) {
       if (role) await proof(db, p.projectId, userId);
       await syncMember(db, p.projectId, userId, old?.role ?? null, role, clock());
     });
-  return { account, project, role };
+  // Imported whitelist grant mirroring the migration backfill for an existing proof.
+  const access = (p: { projectId: string }, githubId: number) =>
+    transaction(pool, async (db) => {
+      await db.run(
+        `INSERT INTO repo_access_entries(project_id,list_kind,github_id,user_id,created_at)
+         SELECT ?, 'whitelist', gu.github_id, gu.user_id, ? FROM github_users gu WHERE gu.github_id=?`,
+        p.projectId,
+        clock(),
+        githubId,
+      );
+    });
+  return { account, project, role, access };
 }

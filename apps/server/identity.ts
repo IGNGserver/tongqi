@@ -129,9 +129,12 @@ export async function identity(
       const now = clock();
       ensure(now < expires, "OAUTH_EXPIRED");
       ensure(epoch === settings.policyEpoch, "OAUTH_DIRECTORY_CHANGED");
+      // Bootstrap is allowed whenever the site truly has no owner yet, including a
+      // populated legacy/pre-005 database whose onboarding is marked complete and
+      // therefore has no fresh-site wizard. An existing owner/admin can never be
+      // overwritten; only the operator-configured bootstrap GitHub ID qualifies.
       const bootstrap =
         config.bootstrapId === person.id &&
-        !settings.onboardingComplete &&
         !(await db.one("SELECT 1 FROM hub_members WHERE role='owner' FOR UPDATE")) &&
         !(await db.one("SELECT 1 FROM github_hub_admin WHERE singleton=1"));
       const profile = await bindGithubUser(db, person, now, bootstrap);

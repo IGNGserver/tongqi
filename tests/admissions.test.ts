@@ -54,6 +54,7 @@ function lab(t: TestContext) {
     short: 0,
     absent: 0,
     wrongOwner: 0,
+    transfer: null as null | { repo: { id: number; owner: { id: number }; full_name: string }; installationId: number },
   };
   let onRead: ((owner: number) => Promise<void>) | undefined;
   const send: Transport = async (target, opts) => {
@@ -96,13 +97,19 @@ function lab(t: TestContext) {
             { headers: { Link: '<https://api.github.com/>; rel="next"' } },
           );
         const extra = { ...repo(n), id: 900 + n, full_name: "account" + n + "/other" };
-        const repositories = state.removed === n ? [extra] : [extra, repo(n)];
+        let repositories = state.removed === n ? [extra] : [extra, repo(n)];
+        if (state.transfer) {
+          repositories = repositories.filter((r) => r.id !== state.transfer!.repo.id);
+          if (state.transfer.installationId === 100 + n) repositories = [...repositories, state.transfer.repo];
+        }
         return Response.json({
           total_count: repositories.length + Number(state.partial === n),
           repositories,
         });
       }
       if (path === "/repos/" + repo(n).full_name) return Response.json(repo(n));
+      if (state.transfer && path === "/repos/" + state.transfer.repo.full_name)
+        return Response.json(state.transfer.repo);
       if (path.endsWith("/collaborators")) {
         await onRead?.(n);
         if (state.short === n)
@@ -471,7 +478,7 @@ test("independent signed hooks cannot write across owners or after withdrawal", 
 });
 
 test("REST binding verifies the current GitHub owner/admin, preserves roles and survives cutover", async (t) => {
-  const { app, pool, clock, login, list, state, event, sync } = lab(t);
+  const { app, pool, clock, login, list, state, event, sync, call } = lab(t);
   const hub = server(pool, clock, app);
   hub.http.listen(0, "127.0.0.1");
   await once(hub.http, "listening");
@@ -528,12 +535,59 @@ test("REST binding verifies the current GitHub owner/admin, preserves roles and 
   assert.ok((await send("site/migration/reconcile", "POST", owner, {}, 202)).equivalent);
   assert.equal((await send("site/migration/cutover", "POST", owner, {}, 200)).schemaPhase, "new_only");
   state.admin = 77;
-  await bind(owner, 3, 201);
+  const third = await bind(owner, 3, 201);
   assert.equal((await sync()).complete, true);
   await event("installation", { action: "suspend", installation: install(2) });
   assert.ok(!(await list(user)).some((p) => p.projectId === second.projectId));
   await event("installation", { action: "unsuspend", installation: install(2) });
   assert.ok((await list(user)).some((p) => p.projectId === second.projectId));
+
+  // new_only removal/reactivation: a verified re-bind reuses the tombstone UUID.
+  await event("installation_repositories", {
+    action: "removed",
+    installation: install(1),
+    repositories_removed: [repo(1)],
+  });
+  assert.ok(!(await list(owner)).some((p) => p.projectId === first.projectId));
+  const rebound = await bind(owner, 1, 201);
+  assert.equal(rebound.projectId, first.projectId);
+  assert.equal(rebound.status, "active");
+  assert.ok((await list(owner)).some((p) => p.projectId === first.projectId));
+
+  // new_only ownership transfer: the pending transfer row stays visible to scans
+  // and confirm discovers the new owner's installation without legacy admission writes.
+  state.transfer = {
+    repo: { id: repo(3).id, owner: { id: 11 }, full_name: "account1/transferred" },
+    installationId: install(1).id,
+  };
+  await event("repository", {
+    action: "transferred",
+    installation: install(3),
+    repository: { ...repo(3), owner: { id: 11 } },
+  });
+  assert.deepEqual((await call("github_status", owner, {})).transfers, [{ repoId: repo(3).id, ownerId: 11 }]);
+  assert.ok(!(await list(owner)).some((p) => p.projectId === third.projectId));
+  await call("confirm_github_transfer", owner, { repoId: repo(3).id, ownerId: 11 });
+  assert.deepEqual((await call("github_status", owner, {})).transfers, []);
+  const moved = (await list(personal)).find((p) => p.projectId === third.projectId);
+  assert.equal(moved?.name, "account1/transferred");
+  assert.equal(
+    await transaction(pool, (db) =>
+      db.one<{ account_id: number; installation_id: number; status: string }>(
+        "SELECT account_id,installation_id,status FROM github_projects WHERE project_id=?",
+        third.projectId,
+      ),
+    ).then((row) => row && `${row.account_id}/${row.installation_id}/${row.status}`),
+    "11/101/active",
+  );
+
+  // Rollback to dual_read keeps webhook matching and scans for new_only-bound repos.
+  await send("site/migration/rollback", "POST", owner, {}, 200);
+  await event("installation", { action: "suspend", installation: install(1) });
+  assert.ok(!(await list(owner)).some((p) => p.projectId === third.projectId));
+  await event("installation", { action: "unsuspend", installation: install(1) });
+  assert.ok((await list(owner)).some((p) => p.projectId === third.projectId));
+
   assert.equal(
     await transaction(pool, (db) => db.one("SELECT 1 FROM hub_repositories WHERE repo_id=203")),
     undefined,

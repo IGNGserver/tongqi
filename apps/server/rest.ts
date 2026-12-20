@@ -109,8 +109,12 @@ async function dashboard(
     case "repos":
     case "mine": {
       const mine = req.op === "mine";
-      if (mine) ensure(user.hubRole !== "guest","FORBIDDEN");
-      const repos = (await repoDecisions(db,user,now)).filter(r => mine ? admin || r.manager : r.allowed);
+      const all = await repoDecisions(db,user,now);
+      const managed = all.filter(r => admin || r.manager);
+      // The repo_owner/repo_admin overlay can manage a repo even as a Hub guest;
+      // everyone else below `user` has no "my repos" surface.
+      if (mine) ensure(user.hubRole !== "guest" || managed.length > 0,"FORBIDDEN");
+      const repos = mine ? managed : all.filter(r => r.allowed);
       const search = req.body.search?.toLowerCase();
       const result = page(repos.filter(r => !search || r.fullName.toLowerCase().includes(search)),req.body);
       const data = {repos:result.items.map(r => repoView(r,user,mine)),nextCursor:result.nextCursor};
@@ -164,7 +168,7 @@ async function execute(
   const verified = op === "bind" ? await (async () => {
     const pre = await transaction(pool,async db => {
       const s = await lockHub(db);
-      const actor = await identify(db,token,clock());
+      const actor = await identify(db,token,clock(),undefined,true);
       ensure(!actor.agentId && !actor.sessionId,"UNAUTHENTICATED");
       const {user} = actor;
       ensure(canBind(user.hubRole,s.mode),"MODE_REPO_ADD_FORBIDDEN");
@@ -178,7 +182,7 @@ async function execute(
   return transaction(pool,async db => {
     const s = await lockHub(db,!!write || op === "migration");
     if (projectId) await lockRepo(db,projectId);
-    const actor = await identify(db,token,clock());
+    const actor = await identify(db,token,clock(),undefined,true);
     ensure(!actor.agentId && !actor.sessionId,"UNAUTHENTICATED");
     const {user} = actor;
     const now = clock();
@@ -215,8 +219,10 @@ export function rest(method:string,url:string) {
     const match = pattern.exec(method+" "+path);
     if (!match) continue;
     const params:Params = match.groups ?? {};
-    for (const name of ["projectId","userId","tokenId"]) if (name in params)
+    for (const name of ["projectId","userId","tokenId"]) if (name in params) {
       ensure(z.uuid().safeParse(params[name]).success,"INVALID");
+      params[name] = params[name].toLowerCase();
+    }
     return async (pool:Pool,clock:()=>number,app:Integration|undefined,token:string,raw:unknown) => {
       const query = new URLSearchParams(url.slice(path.length));
       ensure(!query.size || method === "GET","INVALID");

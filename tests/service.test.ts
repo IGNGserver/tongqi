@@ -260,6 +260,8 @@ test(
   { timeout: 20000 },
   async () => {
     const { owner, dev, p, a, b, agent } = await setup();
+    // MCP evaluates explicit/new ACLs only: mirror the migration-imported grant.
+    await fixture().access(p, dev.githubId);
     const other = await fixture().project(owner.userId,"demo/other");
     const alien = await call("open_session", owner.token, { ...other, ...device });
     const taskId = (await call("start_task", alien.token, { ...write(other), title: "独立任务" })).task

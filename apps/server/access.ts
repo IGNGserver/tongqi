@@ -48,7 +48,13 @@ export async function issue(
   return token;
 }
 
-export async function identify(db: DB, token: string, now: number, projectId?: string) {
+export async function identify(
+  db: DB,
+  token: string,
+  now: number,
+  projectId?: string,
+  humanOnly = false,
+) {
   ensure(token, "UNAUTHENTICATED");
   const actor = await db.one<Credential>(
     `SELECT c.user_id userId, c.project_id projectId, c.agent_id agentId, c.session_id sessionId,
@@ -57,7 +63,22 @@ export async function identify(db: DB, token: string, now: number, projectId?: s
     digest(token),
     now,
   );
-  ensure(actor, "UNAUTHENTICATED");
+  if (!actor) {
+    // Disabled accounts must report ACCOUNT_DISABLED for their existing login
+    // credential even after the login grant was revoked on disable; once the
+    // account is re-enabled that old token is permanently UNAUTHENTICATED.
+    const stale = await db.one<{ active: number; memberEnabled: number | null }>(
+      `SELECT u.active, h.enabled memberEnabled
+       FROM credentials c JOIN github_users u ON u.user_id=c.user_id
+       LEFT JOIN hub_members h ON h.user_id=c.user_id
+       WHERE c.digest=? FOR SHARE`,
+      digest(token),
+    );
+    if (stale && (stale.active === 0 || stale.memberEnabled === 0)) fail("ACCOUNT_DISABLED");
+    fail("UNAUTHENTICATED");
+  }
+  // REST human endpoints authenticate as 401 before the generic project-scope check.
+  if (humanOnly) ensure(!actor.projectId && !actor.agentId && !actor.sessionId, "UNAUTHENTICATED");
   ensure(!actor.projectId || actor.projectId === projectId, "FORBIDDEN");
   const user = await hubMember(db, actor.userId);
   ensure(user, "UNAUTHENTICATED");
@@ -100,6 +121,14 @@ export async function syncMember(
   }
   if (!role) {
     await release(db, projectId, userId);
+    // Imported legacy proof grants are tied to the verified collaborator relation;
+    // explicit Hub ACL entries (created_by set) keep their own lifetime.
+    await db.run(
+      `DELETE FROM repo_access_entries
+       WHERE project_id=? AND user_id=? AND list_kind='whitelist' AND created_by IS NULL`,
+      projectId,
+      userId,
+    );
     await db.run("DELETE FROM members WHERE project_id=? AND user_id=?", projectId, userId);
   } else {
     await db.run(

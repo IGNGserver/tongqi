@@ -219,7 +219,7 @@ test(
     ]);
     const down = decoded(start).task;
     assert.equal(decoded(retry).task.taskId, down.taskId);
-    assert.equal(overlap.error.data.code, "CONFLICT");
+    assert.equal(decoded(overlap).error.code, "CONFLICT");
     assert.equal(decoded(start).conflicts.length, 0);
     assert.equal((await b.cli("session", "status")).taskId, down.taskId);
     const conflict = await b.cli("task", "scope", "--source", "planned", "--scope", "file:" + slug + ":shared.ts");

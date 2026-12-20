@@ -20,16 +20,30 @@ export async function approved(db: DB, appId: number, githubId?: number) {
 }
 
 // The caller holds the directory lock. Lock projects in the same order as scans.
-export async function removeUser(db: DB, githubId: number, now: number, ownerId?: number) {
+export async function removeUser(
+  db: DB,
+  githubId: number,
+  now: number,
+  ownerId?: number,
+  actor: string | null = null,
+) {
   const legacy = (await lockHub(db)).schemaPhase !== "new_only";
   const user = await db.one<{ user_id: string }>(
     "SELECT user_id FROM github_users WHERE github_id=?",
     githubId,
   );
-  if (!user) {
-    if (ownerId) await db.run("DELETE FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId);
-    return;
+  // Revoking a legacy invitation always drops the imported proof grants for that
+  // account, including pending numeric IDs that never logged in (no github_users row).
+  if (ownerId) {
+    await db.run("DELETE FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId);
+    await db.run(
+      `DELETE FROM repo_access_entries WHERE github_id=? AND list_kind='whitelist'
+       AND created_by IS NULL AND project_id IN (SELECT project_id FROM github_projects WHERE account_id=?)`,
+      githubId,
+      ownerId,
+    );
   }
+  if (!user) return;
   const rows = await db.rows<{ project_id: string; role: "admin" | "developer" | "owner" | "observer" }>(
     `SELECT m.project_id,m.role FROM members m LEFT JOIN github_projects g ON g.project_id=m.project_id
      WHERE m.user_id=? AND (? IS NULL OR g.account_id=?) ORDER BY m.project_id`,
@@ -44,16 +58,6 @@ export async function removeUser(db: DB, githubId: number, now: number, ownerId?
     else await syncMember(db, m.project_id, user.user_id, m.role, null, now);
   }
   // Authorize locks the project before reading invitations and proofs.
-  if (ownerId) {
-    await db.run("DELETE FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId);
-    // Revoke only imported proofs. Explicit per-repo ACLs have their own lifetime.
-    await db.run(
-      `DELETE FROM repo_access_entries WHERE github_id=? AND list_kind='whitelist'
-       AND created_by IS NULL AND project_id IN (SELECT project_id FROM github_projects WHERE account_id=?)`,
-      githubId,
-      ownerId,
-    );
-  }
   if (
     ownerId &&
     (await db.one(
@@ -70,6 +74,25 @@ export async function removeUser(db: DB, githubId: number, now: number, ownerId?
       now,
       user.user_id,
     );
+  } else {
+    // The legacy invitation was the only source of an implicit legacy-derived `user`
+    // tier (backfill or set_hub_user allow=true). Explicit site roles are never demoted.
+    const member = await db.one<{ role: string; explicit_role: number }>(
+      "SELECT role,explicit_role FROM hub_members WHERE user_id=? FOR UPDATE",
+      user.user_id,
+    );
+    if (member?.role === "user" && !member.explicit_role) {
+      await db.run("UPDATE hub_members SET role='guest',updated_at=? WHERE user_id=?", now, user.user_id);
+      await accessAudit(
+        db,
+        now,
+        actor,
+        "site.role",
+        { before: "user", after: "guest", reason: "legacy.invite.revoked" },
+        null,
+        user.user_id,
+      );
+    }
   }
   await db.run("DELETE FROM credentials WHERE user_id=?", user.user_id);
   if (legacy) await db.run("DELETE FROM hub_proofs WHERE github_id=?", githubId);
@@ -119,7 +142,7 @@ export async function changeAdmission(db: DB, appId: number, actor: string, c: A
       );
       if (implicit) {
         await db.run(
-          "UPDATE hub_members SET role='user',explicit_role=1,updated_at=? WHERE user_id=?",
+          "UPDATE hub_members SET role='user',explicit_role=0,updated_at=? WHERE user_id=?",
           now,
           implicit.user_id,
         );
@@ -128,16 +151,22 @@ export async function changeAdmission(db: DB, appId: number, actor: string, c: A
           now,
           actor,
           "site.role",
-          { before: "guest", after: "user" },
+          { before: "guest", after: "user", reason: "legacy.invite.approved" },
           null,
           implicit.user_id,
         );
       }
     } else if (!allow && before) {
-      await removeUser(db, githubId, now, ownerId);
+      await removeUser(db, githubId, now, ownerId, actor);
     }
   } else {
     const { repoId, installationId } = c.body;
+    const existingProject = await db.one<{ project_id: string }>(
+      "SELECT project_id FROM github_projects WHERE app_id=? AND repo_id=?",
+      appId,
+      repoId,
+    );
+    project = existingProject?.project_id ?? null;
     const old = await db.one<Admission>(
       "SELECT account_id ownerId,installation_id installationId FROM hub_repositories WHERE app_id=? AND repo_id=?",
       appId,
@@ -163,20 +192,14 @@ export async function changeAdmission(db: DB, appId: number, actor: string, c: A
         ownerId,
       );
     } else if (!allow && old) {
-      const p = await db.one<{ project_id: string }>(
-        "SELECT project_id FROM github_projects WHERE app_id=? AND repo_id=?",
-        appId,
-        repoId,
-      );
-      if (p) {
-        project = p.project_id;
-        await lockRepo(db, p.project_id);
+      if (project) {
+        await lockRepo(db, project);
         await db.run(
           `UPDATE github_projects SET status=CASE WHEN status='transfer' THEN status ELSE 'paused' END,
           checked_at=0 WHERE project_id=?`,
-          p.project_id,
+          project,
         );
-        await retireProject(db, p.project_id, now);
+        await retireProject(db, project, now);
       }
       await db.run("DELETE FROM hub_repositories WHERE app_id=? AND repo_id=?", appId, repoId);
     }

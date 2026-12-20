@@ -67,9 +67,13 @@ export async function hubMember(db: DB, userId: string): Promise<HubMember | und
 // Caller holds the settings lock. Only implicit guests can be upgraded by a public login.
 export async function enroll(db: DB, userId: string, now: number, bootstrap = false) {
   const settings = await lockHub(db, true);
+  const existing = await db.one("SELECT 1 FROM hub_members WHERE user_id=?", userId);
   const old = await hubMember(db, userId);
   const role = bootstrap ? "owner" : old?.hubRole ?? (settings.mode === "public" ? "user" : "guest");
-  const explicit = bootstrap || !!old;
+  // A role that only exists through dual-read trustedIdentity (legacy hub_users or
+  // github_hub_admin) is legacy-derived and therefore implicit, so revoking the legacy
+  // invitation can demote it again. Explicit site roles and the owner are preserved.
+  const explicit = bootstrap || !!existing || old?.hubRole === "owner";
   await db.run(
     `INSERT INTO hub_members(user_id,role,explicit_role,created_at,updated_at,last_login_at)
      VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE last_login_at=?`,
@@ -142,12 +146,12 @@ export async function repoDecisions(db: DB, user: HubMember, now: number, projec
   return rows.map(row => {
     const isOwner = user.githubId === row.ownerId || row.projectRole === "owner";
     const manager = isOwner || row.projectRole === "admin";
+    const status = row.checkedAt > 0 && row.checkedAt > now - freshness ? row.status : "paused";
     const decision = evaluateRepoAccess(user, {
-      ...row, bound:true, whitelisted:!!(row.whitelisted || row.legacy),
-      status:row.checkedAt > 0 && row.checkedAt > now - freshness ? row.status : "paused",
+      ...row, bound:true, whitelisted:!!(row.whitelisted || row.legacy), status,
     });
     const role: ProjectRole = isOwner ? "owner" : row.projectRole ?? "developer";
-    return { ...row, ...decision, role, bound:true, isOwner, manager };
+    return { ...row, status, ...decision, role, bound:true, isOwner, manager };
   });
 }
 export async function repoDecision(db: DB, user: HubMember, projectId: string, now: number, mcp = false) {

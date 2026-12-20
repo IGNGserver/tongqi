@@ -83,6 +83,9 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   await call(guest,access,"GET",undefined,403,"SITE_ADMIN_REQUIRED");
   await call(guest,onboard,"POST",{mode:"public"},403,"OWNER_REQUIRED");
   await call(owner,onboard,"POST",{mode:"unknown"},400,"INVALID_MODE");
+  // A fresh site cannot cut over before the mandatory access-mode onboarding.
+  assert.equal((await call(owner,"site/migration/reconcile","POST",{},202)).equivalent,true);
+  assert.equal((await call(owner,"site/migration")).canCutover,false);
   const choose = {mode:"public",requestId:randomUUID()};
   const chosen = await call(owner,onboard,"POST",choose);
   assert.deepEqual(await call(owner,onboard,"POST",choose),chosen);
@@ -102,6 +105,11 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   await call(owner,"site/settings","PATCH",{settings:{unrecognized:true}},400,"INVALID");
   await call(owner,"site/settings","PATCH",{settings:{siteName:"fixture"}});
   assert.equal((await call(owner,"site/settings")).topLevel.siteName,"fixture");
+  // Compatibility fallback is a dual_read runtime switch in both directions.
+  await call(owner,"site/settings","PATCH",{settings:{legacyFallbackEnabled:false}});
+  assert.equal((await call(owner,"site/settings")).legacy.fallbackEnabled,false);
+  await call(owner,"site/settings","PATCH",{settings:{legacyFallbackEnabled:true}});
+  assert.equal((await call(owner,"site/settings")).legacy.fallbackEnabled,true);
   await call(user,userPath(owner)+"/role","PATCH",{role:"user"},400,"OWNER_DEMOTION_FORBIDDEN");
   await call(user,userPath(owner)+"/status","PATCH",{enabled:false},400,"OWNER_DISABLE_FORBIDDEN");
   await call(user,userPath(owner),"DELETE",{},400,"OWNER_DELETE_FORBIDDEN");
@@ -112,6 +120,30 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   assert.notEqual(page.users[0].userId,next.users[0].userId);
   await call(user,"site/users?cursor=bad","GET",undefined,400,"INVALID_CURSOR");
   await call(guest,"my/repos","GET",undefined,403,"FORBIDDEN");
+
+  // A guest who is GitHub repo owner retains the repo_owner management overlay.
+  const guestRepoId = randomUUID();
+  await transaction(pool, async db => {
+    await db.run("INSERT INTO projects VALUES (?,?)", guestRepoId, "guest/owned");
+    await db.run("INSERT INTO repos VALUES (?,?)", guestRepoId, "guest/owned");
+    await db.run(
+      `INSERT INTO github_projects(repo_id,project_id,app_id,installation_id,account_id,repo,status,checked_at)
+       VALUES (990001,?,45,198,?,'guest/owned','active',?)`,
+      guestRepoId, guest.githubId, now,
+    );
+  });
+  const guestOwned = await call(guest,"my/repos");
+  assert.deepEqual(guestOwned.repos.map((r: { projectId: string }) => r.projectId), [guestRepoId]);
+  assert.equal((await call(guest,"repos/"+guestRepoId)).hubAccess.relation,"owner");
+  await call(guest,"my/repos/"+guestRepoId+"/policy","PATCH",{minRole:"user"});
+  // Effective status is reported consistently with the access decision when stale.
+  await transaction(pool, db => db.run("UPDATE github_projects SET checked_at=0 WHERE project_id=?", guestRepoId));
+  const staleGuest = (await call(guest,"my/repos")).repos.find(
+    (r: { projectId: string }) => r.projectId === guestRepoId,
+  );
+  assert.equal(staleGuest.status,"paused");
+  assert.equal(staleGuest.hubAccess.allowed,false);
+  await transaction(pool, db => db.run("UPDATE github_projects SET checked_at=? WHERE project_id=?", now, guestRepoId));
 
   await transaction(pool,db=>db.run("INSERT INTO hub_users VALUES (3,42)"));
   const p = await fixtures(pool,clock).project(user.userId,"lab/access");
@@ -137,10 +169,24 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   assert.equal((await session(pending)).authorizedRepoCount,0);
   await call(owner,userPath(pending)+"/status","PATCH",{enabled:false});
   await call(pending,"session","GET",undefined,403,"ACCOUNT_DISABLED");
+  assert.equal((await call(user,"site/users?enabled=false&q=fixture5")).users[0]?.userId,pending.userId);
+  const statusUser = await login(6);
+  await call(owner,userPath(statusUser)+"/status","PATCH",{enabled:false});
+  await call(statusUser,"session","GET",undefined,403,"ACCOUNT_DISABLED");
+  assert.equal((await call(user,"site/users?enabled=false&q=fixture6")).users[0]?.userId,statusUser.userId);
+  await call(owner,userPath(statusUser)+"/status","PATCH",{enabled:true});
+  // Re-enabling must not resurrect the pre-disable login token; a fresh login works.
+  await call(statusUser,"session","GET",undefined,401,"UNAUTHENTICATED");
+  const relogged = await login(6);
+  assert.equal((await session(relogged)).user.enabled,true);
+  const removedUser = await login(7);
+  await call(owner,userPath(removedUser),"DELETE",{});
+  await call(removedUser,"session","GET",undefined,403,"ACCOUNT_DISABLED");
+  assert.equal((await call(user,"site/users?enabled=false&q=fixture7")).users[0]?.userId,removedUser.userId);
   const transfer = "site/ownership/transfer";
   await call(owner,transfer,"POST",{targetUserId:pending.userId},400,"INVALID");
   await call(user,transfer,"POST",{targetUserId:user.userId},403,"OWNER_REQUIRED");
-  const races = await Promise.all([user,guest].map(u => send(owner,transfer,"POST",{targetUserId:u.userId})));
+  const races = await Promise.all([user,guest].map(u => send(owner,transfer,"POST",{targetUserId:u.userId.toUpperCase()})));
   assert.deepEqual(races.map(r=>r.status).sort(),[200,403]);
   const successor = races[0].status === 200 ? user : guest;
   assert.equal((await session(successor)).user.hubRole,"owner");
@@ -160,6 +206,12 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   await transaction(pool,async db => {
     const audit = await db.rows<{operation:string;detail:object}>("SELECT operation,detail FROM hub_access_audit");
     assert.equal(audit.filter(a=>a.operation === "site.transfer").length,1);
+    assert.equal(audit.filter(a=>a.operation === "site.delete").length,1);
+    const settingsAudit = audit.filter(a=>a.operation === "site.settings").map(a=>a.detail as {
+      before:{fallback:boolean;siteName:string|null};after:{fallback:boolean;siteName:string|null};
+    });
+    assert.ok(settingsAudit.some(d=>d.before.siteName === null && d.after.siteName === "fixture"));
+    assert.ok(settingsAudit.some(d=>d.before.fallback === true && d.after.fallback === false));
     assert.ok(!JSON.stringify(audit).includes(owner.token));
     assert.deepEqual((await db.rows<{role:string}>("SELECT role FROM members WHERE project_id=?",p.projectId)).map(r=>r.role),["admin"]);
   });

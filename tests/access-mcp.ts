@@ -92,6 +92,9 @@ export async function exerciseMcp(pool: Pool) {
       send("/v1/open_session", "POST", login, { ...p, device: "test", harness: "test" });
     const own = await open(user.token);
     const foreign = await open(admin.token);
+    // REST human endpoints reject project-scoped session credentials with 401.
+    const projectTokenRest = await send("/v1/session", "GET", own.token, undefined, 401);
+    assert.equal(projectTokenRest.error.code, "UNAUTHENTICATED");
     const repoToken = (await issue(repoBody)).token;
     const auth = { sessionToken: own.token };
     const task = { name: "start_task", arguments: { ...p, title: "access", requestId: randomUUID() } };
@@ -105,6 +108,32 @@ export async function exerciseMcp(pool: Pool) {
     assert.equal(created.result.isError, false);
     assert.deepEqual(JSON.parse((await rpc(token, write)).result.content[0].text),
       JSON.parse(created.result.content[0].text));
+
+    // Non-revocation tool failures keep the legacy result.isError envelope.
+    const missing = await rpc(token, {
+      name: "claim_task",
+      arguments: { ...p, requestId: randomUUID(), taskId: randomUUID() },
+      auth,
+    });
+    assert.equal(missing.error, undefined);
+    assert.equal(missing.result.isError, true);
+    assert.equal(JSON.parse(missing.result.content[0].text).error.code, "NOT_FOUND");
+    const invalid = await rpc(token, { name: "get_context", arguments: { projectId: "bad" } });
+    assert.equal(invalid.error, undefined);
+    assert.equal(invalid.result.isError, true);
+    assert.equal(JSON.parse(invalid.result.content[0].text).error.code, "INVALID");
+    const unknown = await rpc(token, { name: "record_merge", arguments: p });
+    assert.equal(unknown.error.code, -32602);
+    assert.equal(unknown.error.message, "Unknown tool");
+
+    // A stale session can still read sessionless discovery and renew via heartbeat.
+    now += 91_000;
+    assert.equal((await rpc(token, { ...read, auth })).result.isError, false);
+    await denied(token, write, -32040, "MCP_SESSION_REQUIRED");
+    await denied(repoToken, task, -32040, "MCP_SESSION_REQUIRED");
+    assert.equal((await rpc(token, { name: "heartbeat", arguments: p, auth })).result.isError, false);
+    const fresh = { ...task, arguments: { ...task.arguments, requestId: randomUUID() }, auth };
+    assert.equal((await rpc(token, fresh)).result.isError, false);
 
     await add("whitelist");
     await policy("whitelist_only");

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
 import type { z } from "zod";
-import { ensure, fail } from "../../packages/coordination/errors.ts";
+import { ensure, fail, Fault } from "../../packages/coordination/errors.ts";
 import { ttl } from "../../packages/coordination/rules.ts";
 import { transaction, type DB } from "../../packages/database/db.ts";
 import { mcp, type McpTool } from "../../packages/mcp/http.ts";
@@ -150,19 +150,30 @@ async function invoke(db: DB, clock: () => number, bearer: string, tool?: McpToo
   const active = sessionToken ? await session(db, user.userId, projectId, now, digest(sessionToken)) : undefined;
   if (!scoped) ensure(active, "UNAUTHENTICATED");
   ensure(!tool || projectId === tool.args.projectId, "MCP_REPO_ACCESS_REVOKED");
-  const decision = await repoDecision(db, user, projectId, now, !!scoped);
+  // MCP never trusts hub_proofs/approvedMember compatibility data: evaluate the
+  // current Hub role, repo ACL and collaborator overlay for every request.
+  const decision = await repoDecision(db, user, projectId, now, true);
   if (!decision.allowed) deny(decision.reason);
   if (!tool) return;
+  let activeSession = active;
   if (scoped) {
     const discovery = ["get_context", "get_updates", "check_conflicts"].includes(tool.name);
-    if (!discovery || scoped.scope === "repo" || sessionToken)
-      ensure(active && now - active.seen < ttl, "MCP_SESSION_REQUIRED");
+    const fresh = !!active && now - active.seen < ttl;
+    if (tool.name === "heartbeat") {
+      // heartbeat is the existing session-renewal tool; a valid but stale session
+      // credential must be able to reach live(renew=true).
+      ensure(active, "MCP_SESSION_REQUIRED");
+    } else if (discovery) {
+      // Sessionless read-only discovery stays available with MCP tokens; a stale
+      // or unrelated auth.sessionToken falls back to sessionless broadcast scope.
+      if (!fresh) activeSession = undefined;
+    } else ensure(fresh, "MCP_SESSION_REQUIRED");
   }
   const actor: Actor = {
     userId: user.userId,
     projectId,
-    sessionId: active?.sessionId ?? null,
-    agentId: active?.agentId ?? null,
+    sessionId: activeSession?.sessionId ?? null,
+    agentId: activeSession?.agentId ?? null,
     role: decision.role,
     name: decision.name,
     now,
@@ -170,7 +181,15 @@ async function invoke(db: DB, clock: () => number, bearer: string, tool?: McpToo
   // Receipts remain scoped to the actual collaboration session. Authorization
   // above always runs first, even for retries of previously successful writes.
   const call = { op: tool.name, body: tool.args } as Call;
-  const result = await executeActor(db, actor, call, sessionToken ?? bearer);
+  let result: unknown;
+  try {
+    result = await executeActor(db, actor, call, sessionToken ?? bearer);
+  } catch (e) {
+    if (e instanceof Fault) throw e;
+    if ((e as { code?: string }).code === "ER_DUP_ENTRY") fail("CONFLICT");
+    console.error("Service failure", tool.name);
+    fail("INTERNAL");
+  }
   return output[tool.name].parse(result);
 }
 

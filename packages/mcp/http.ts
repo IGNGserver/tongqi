@@ -31,20 +31,39 @@ export type McpTool = {
 };
 
 // The handler authenticates metadata and notifications as well as tool calls.
-// Map failures *outside* its transaction so no partial writes can be committed.
+// Auth/revocation/permission denials use native JSON-RPC -320xx errors; other
+// tool failures keep the legacy result.isError envelope for CLI/adapter clients.
 export async function mcp(body: unknown, invoke: (tool?: McpTool) => Promise<unknown>) {
   const request = rpc.safeParse(body);
   ensure(request.success, "INVALID");
   const { method, params, id } = request.data;
   const base = { jsonrpc: "2.0", id };
+  const invalidInput = () => ({
+    ...base,
+    result: {
+      isError: true,
+      content: [{ type: "text", text: JSON.stringify({ error: { code: "INVALID", message: "INVALID" } }) }],
+    },
+  });
   try {
     if (method === "tools/call" && id !== undefined) {
       const name = tools.find((op) => op === params?.name);
-      const args = name && input[name].safeParse(params?.arguments);
-      const auth = z.strictObject({ sessionToken: z.string().min(1).max(256) }).optional().safeParse(params?.auth);
-      if (!name || !args?.success || !auth.success) {
+      if (!name) {
         await invoke();
-        return { ...base, error: { code: -32602, message: "Invalid tool or arguments" } };
+        return { ...base, error: { code: -32602, message: "Unknown tool" } };
+      }
+      const auth =
+        params?.auth === undefined
+          ? { success: true as const, data: undefined }
+          : z.strictObject({ sessionToken: z.string().min(1).max(256) }).safeParse(params.auth);
+      if (!auth.success) {
+        await invoke();
+        return { ...base, error: { code: -32602, message: "Invalid auth envelope" } };
+      }
+      const args = input[name].safeParse(params?.arguments);
+      if (!args.success) {
+        await invoke();
+        return invalidInput();
       }
       const result = await invoke({ name, args: args.data, sessionToken: auth.data?.sessionToken });
       return { ...base, result: { isError: false, content: [{ type: "text", text: JSON.stringify(result) }] } };
@@ -75,8 +94,12 @@ export async function mcp(body: unknown, invoke: (tool?: McpTool) => Promise<unk
     }
   } catch (e) {
     if (!(e instanceof Fault) || e.code === "UNAUTHENTICATED") throw e;
-    if (id === undefined) throw e;
-    const [code, message] = mcpErrors[e.code as keyof typeof mcpErrors] ?? [-32000, e.message];
-    return { ...base, error: { code, message, data: { code: e.code } } };
+    const mapped = mcpErrors[e.code as keyof typeof mcpErrors];
+    if (mapped) {
+      if (id === undefined) throw e;
+      return { ...base, error: { code: mapped[0], message: mapped[1], data: { code: e.code } } };
+    }
+    if (id === undefined) return null;
+    return { ...base, result: { isError: true, content: [{ type: "text", text: JSON.stringify(e.body()) }] } };
   }
 }
