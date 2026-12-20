@@ -1213,7 +1213,12 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           {loadingProjects ? (
             <ProjectsLoadingSkeleton />
           ) : projects.length === 0 ? (
-            <GithubAccount token={auth.token} reload={loadProjects} hasProjects={false} projectCount={0} />
+            <GithubAccount
+              token={auth.token}
+              reload={() => loadProjects(undefined, true)}
+              hasProjects={false}
+              projectCount={0}
+            />
           ) : loadingContext && !context ? (
             <WorkspaceSnapshotSkeleton />
           ) : context ? (

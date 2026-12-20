@@ -182,7 +182,9 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
 
   function reset({ binding }: SetupSession) {
     if (
-      !window.confirm("清除本次待确认的应用配置并重新注册？GitHub 上的应用仍会保留，请自行清理误建的应用。")
+      !window.confirm(
+        "返回上一步将清除本次待确认的应用配置并重新注册？GitHub 上的应用仍会保留，请自行清理误建的应用。"
+      )
     )
       return;
     void run(async (signal) => {
@@ -406,17 +408,13 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                   <>
                     <Button
                       appearance="outline"
+                      data-testid="setup-prev-btn"
                       icon={<ArrowLeft20Regular />}
                       disabled={busy}
-                      onClick={() => leave(session)}
+                      onClick={() => (app ? reset(session) : leave(session))}
                     >
-                      返回上一步
+                      上一步
                     </Button>
-                    {app && (
-                      <Button appearance="subtle" disabled={busy} onClick={() => reset(session)}>
-                        重新注册
-                      </Button>
-                    )}
                     <Button
                       appearance="primary"
                       size="large"
