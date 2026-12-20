@@ -148,6 +148,36 @@ async function run() {
     await page.getByText("游标缺失时读取第一页").first().waitFor({ timeout: 10_000 });
     await page.getByTestId("sync-status-badge").filter({ hasText: "实时同步" }).waitFor({ timeout: 10_000 });
 
+    // 3b. Verify ThemeSwitcher 3-state capsule persists to localStorage and toggles dataset.theme
+    const themeGroup = page.getByRole("radiogroup", { name: "主题模式" });
+    await themeGroup.getByRole("radio", { name: /深色模式/ }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    assert.equal(await page.evaluate(() => localStorage.getItem("tongqi.web.theme.v1")), "dark");
+    await themeGroup.getByRole("radio", { name: /浅色模式/ }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+    assert.equal(await page.evaluate(() => localStorage.getItem("tongqi.web.theme.v1")), "light");
+    await themeGroup.getByRole("radio", { name: /Auto/ }).click();
+    assert.equal(await page.evaluate(() => localStorage.getItem("tongqi.web.theme.v1")), "system");
+
+    // 3c. Verify Cmd/Ctrl+K Command Palette opens, filters, navigates, and closes on Escape
+    await page.keyboard.press("Control+k");
+    const cmdDialog = page.getByRole("dialog", { name: "命令面板" });
+    await cmdDialog.waitFor({ timeout: 5_000 });
+    await cmdDialog.getByRole("combobox").fill("冲突雷达");
+    await page.keyboard.press("Enter");
+    await cmdDialog.waitFor({ state: "detached", timeout: 5_000 });
+    await page.getByText("lib/list.ts").first().waitFor({ timeout: 10_000 });
+    await page.keyboard.press("Control+k");
+    await cmdDialog.waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await cmdDialog.waitFor({ state: "detached", timeout: 5_000 });
+
+    // 3d. Verify User Menu dropdown reveals 退出 and closes on Escape
+    await page.getByRole("button", { name: /用户菜单/ }).click();
+    await page.getByRole("button", { name: "退出", exact: true }).waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "退出", exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+
     const nav = page.getByRole("navigation", { name: "看板导航" });
 
     // Check Conflicts Radar renders fixture warn conflict

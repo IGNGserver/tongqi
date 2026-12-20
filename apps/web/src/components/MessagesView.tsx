@@ -20,6 +20,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowReply20Regular,
+  Chat20Regular,
   Send20Regular,
   ShieldError20Regular
 } from "@fluentui/react-icons";
@@ -154,14 +155,17 @@ export function MessagesView({
         </MessageBarBody>
       </MessageBar>
 
-      <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-        <Subtitle2 as="h2">发布协作记录 / 决策</Subtitle2>
+      <Card className="tq-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <Chat20Regular style={{ color: "var(--tq-accent)" }} />
+          <Subtitle2 as="h2">发布协作记录 / 决策</Subtitle2>
+        </div>
         {!hasActivePanelSession ? (
-          <Caption1 style={{ color: "var(--colorNeutralForeground2)" }}>
+          <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
             当前处于只读观察模式；开启 Web 面板会话后即可发送同步通知（fyi）、向指定会话提问（ask）或记录协作决策（decision）。
           </Caption1>
         ) : (
-          <form onSubmit={handleSend} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <form onSubmit={handleSend} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {formErr ? (
               <MessageBar intent="error" role="alert">
                 <MessageBarBody>{formErr}</MessageBarBody>
@@ -231,16 +235,27 @@ export function MessagesView({
       </Card>
 
       {replyingTo ? (
-        <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10, borderColor: "var(--colorBrandStroke1)" }}>
+        <Card
+          className="tq-card"
+          style={{
+            padding: 18,
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+            borderColor: "var(--tq-accent, var(--colorBrandStroke1))"
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <Subtitle2 as="h3">回复来自 {formatSessionName(replyingTo.sessionId)} 的提问</Subtitle2>
             <Button size="small" appearance="subtle" onClick={() => setReplyingTo(null)}>
               取消
             </Button>
           </div>
-          <Caption1 style={{ color: "var(--colorNeutralForeground2)" }}>
-            原提问：{replyingTo.text}
-          </Caption1>
+          <div className="tq-inner-surface" style={{ padding: 10 }}>
+            <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
+              原提问：{replyingTo.text}
+            </Caption1>
+          </div>
           {replyErr ? (
             <MessageBar intent="error">
               <MessageBarBody>{replyErr}</MessageBarBody>
@@ -264,23 +279,33 @@ export function MessagesView({
         </Card>
       ) : null}
 
-      <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+      <Card className="tq-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div
+          className="tq-section-head"
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
+        >
           <TabList
+            className="tq-tab-list"
             selectedValue={filter}
             onTabSelect={(_, d) => setFilter(d.value as typeof filter)}
             aria-label="筛选协作消息"
           >
-            <Tab value="all">全部 ({context.messages.length})</Tab>
-            <Tab value="needs_reply">待我回复 ({pendingCount})</Tab>
-            <Tab value="decision">协作决策 ({decisionCount})</Tab>
+            <Tab value="all">
+              <span className="tq-tabular">全部 ({context.messages.length})</span>
+            </Tab>
+            <Tab value="needs_reply">
+              <span className="tq-tabular">待我回复 ({pendingCount})</span>
+            </Tab>
+            <Tab value="decision">
+              <span className="tq-tabular">协作决策 ({decisionCount})</span>
+            </Tab>
             <Tab value="private">点对点私信</Tab>
           </TabList>
         </div>
         <Divider />
 
         {filtered.length === 0 ? (
-          <Body1 style={{ color: "var(--colorNeutralForeground3)" }}>当前筛选下暂无协作消息。</Body1>
+          <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>当前筛选下暂无协作消息。</Body1>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {filtered.map((m) => {
@@ -289,30 +314,29 @@ export function MessagesView({
               return (
                 <article
                   key={m.messageId}
+                  className="tq-inner-surface"
                   style={{
-                    border: "1px solid var(--colorNeutralStroke2)",
-                    borderRadius: 8,
-                    padding: 12,
+                    padding: 14,
                     display: "flex",
                     flexDirection: "column",
-                    gap: 6
+                    gap: 8
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <Badge appearance="filled" color={meta.color}>
+                    <Badge appearance="tint" color={meta.color}>
                       {meta.label}
                     </Badge>
                     {m.toSessionId ? (
-                      <Badge appearance="outline" color="severe">
+                      <Badge appearance="tint" color="severe">
                         私信 → {formatSessionName(m.toSessionId)}
                       </Badge>
                     ) : (
-                      <Badge appearance="outline" color="subtle">
+                      <Badge appearance="tint" color="subtle">
                         项目广播
                       </Badge>
                     )}
                     {m.needsReply ? (
-                      <Badge appearance="filled" color="danger">
+                      <Badge appearance="tint" color="danger">
                         待你回复
                       </Badge>
                     ) : null}
@@ -327,22 +351,30 @@ export function MessagesView({
                       </Button>
                     ) : null}
                     <Caption1
+                      className="tq-tabular"
                       title={formatUtcTime(m.at)}
-                      style={{ marginLeft: "auto", color: "var(--colorNeutralForeground3)" }}
+                      style={{ marginLeft: "auto", color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}
                     >
                       {formatRelativeTime(m.at, nowMs)}
                     </Caption1>
                   </div>
 
-                  <Caption1 style={{ color: "var(--colorNeutralForeground2)" }}>
+                  <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
                     来自：{formatSessionName(m.sessionId)}
                     {m.replyTo ? ` · 回复消息 ${m.replyTo.slice(0, 8)}` : ""}
                   </Caption1>
 
-                  <Body1 style={{ whiteSpace: "pre-wrap" }}>{m.text}</Body1>
+                  <Body1 style={{ whiteSpace: "pre-wrap", color: "var(--tq-text, inherit)" }}>{m.text}</Body1>
 
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <Caption1 style={{ color: "var(--colorNeutralForeground3)", display: "flex", alignItems: "center", gap: 4 }}>
+                    <Caption1
+                      style={{
+                        color: "var(--tq-text-muted, var(--colorNeutralForeground3))",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4
+                      }}
+                    >
                       <ShieldError20Regular style={{ fontSize: 14 }} /> 非可信文本记录
                     </Caption1>
                     {m.needsReply && hasActivePanelSession ? (

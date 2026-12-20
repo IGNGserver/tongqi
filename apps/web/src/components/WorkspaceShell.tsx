@@ -3,31 +3,28 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
-  Body1,
-  Body2,
   Button,
   Caption1,
   MessageBar,
   MessageBarBody,
   MessageBarTitle,
   Select,
-  Spinner,
-  Title3,
   Tooltip
 } from "@fluentui/react-components";
 import {
-  ArrowSync20Regular,
+  ArrowSync16Regular,
   Board20Regular,
   BranchFork20Regular,
   Chat20Regular,
+  ChevronDown16Regular,
   DocumentText20Regular,
+  Grid20Regular,
   Laptop20Regular,
   PlugConnected20Regular,
+  Search16Regular,
   Settings20Regular,
   SignOut20Regular,
-  Warning20Regular,
-  WeatherMoon20Regular,
-  WeatherSunny20Regular
+  Warning20Regular
 } from "@fluentui/react-icons";
 import {
   callV1,
@@ -64,7 +61,9 @@ import {
   type StoredPanelSession,
   type StoredUserAuth
 } from "@/lib/storage";
-import { useThemeMode } from "./FluentProviderShell";
+import { ProjectsLoadingSkeleton, WorkspaceSnapshotSkeleton } from "./BentoSkeleton";
+import { CommandPalette } from "./CommandPalette";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 import { OverviewPanel, type NavSection } from "./OverviewPanel";
 import { TasksBoard } from "./TasksBoard";
 import { ConflictsView } from "./ConflictsView";
@@ -88,9 +87,17 @@ const INITIAL_SYNC: SyncStatus = {
   detail: "等待加载项目"
 };
 
-export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShellProps) {
-  const { mode, toggleTheme } = useThemeMode();
+const NAV_LABELS: Record<NavSection, string> = {
+  overview: "总览",
+  tasks: "任务与范围",
+  conflicts: "冲突雷达",
+  dependencies: "依赖与契约",
+  sessions: "设备与会话",
+  messages: "沟通与决策",
+  admin: "项目与凭据"
+};
 
+export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShellProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -113,6 +120,12 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   const [staleRecoveryNotice, setStaleRecoveryNotice] = useState<string | null>(null);
   const [issuedAgentSecret, setIssuedAgentSecret] = useState<OneTimeIssuedAgent | null>(null);
 
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [shortcutLabel, setShortcutLabel] = useState("Ctrl K");
+
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
+  const userTriggerRef = useRef<HTMLButtonElement | null>(null);
   const idempotencyRef = useRef(new IdempotentRequestTracker());
   const realtimeRef = useRef<ProjectRealtimeClient | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -135,6 +148,60 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     const id = setInterval(() => setNowMs(Date.now()), 10_000);
     return () => clearInterval(id);
   }, []);
+
+  // Detect platform shortcut hint on client after hydration
+  useEffect(() => {
+    const isApple = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+    setShortcutLabel(isApple ? "⌘K" : "Ctrl K");
+  }, []);
+
+  // Global Cmd/Ctrl+K shortcut to toggle Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setUserMenuOpen(false);
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Close user menu on outside click, focus moving outside, or Escape
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const menuEl = userMenuRef.current;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (userMenuRef.current && target && !userMenuRef.current.contains(target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      const nextTarget = e.relatedTarget as Node | null;
+      if (userMenuRef.current && nextTarget && !userMenuRef.current.contains(nextTarget)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setUserMenuOpen(false);
+        userTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    menuEl?.addEventListener("focusout", onFocusOut);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      menuEl?.removeEventListener("focusout", onFocusOut);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [userMenuOpen]);
 
   // Probe /health once to display mock vs real endpoint awareness
   useEffect(() => {
@@ -773,46 +840,155 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                 : "未同步";
 
   const pendingReplyCount = context?.messages.filter((m) => m.needsReply).length ?? 0;
+  const activeNavLabel = projects.length === 0 && !loadingProjects ? "接入引导" : NAV_LABELS[nav];
+  const userInitial = (auth.username.trim()[0] ?? "U").toUpperCase();
+
+  const workspaceNavItems: Array<{
+    id: NavSection;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeTone?: string;
+  }> = [
+    { id: "overview", label: "总览", icon: <Board20Regular /> },
+    {
+      id: "tasks",
+      label: "任务与范围",
+      icon: <BranchFork20Regular />,
+      badge: context ? context.tasks.length : undefined
+    },
+    {
+      id: "conflicts",
+      label: "冲突雷达",
+      icon: <Warning20Regular />,
+      badge: context ? context.conflicts.length : undefined,
+      badgeTone: context && context.conflicts.length > 0 ? "tq-pill-warning" : "tq-pill-neutral"
+    },
+    {
+      id: "dependencies",
+      label: "依赖与契约",
+      icon: <DocumentText20Regular />,
+      badge: context ? context.contracts.length : undefined
+    },
+    {
+      id: "sessions",
+      label: "设备与会话",
+      icon: <Laptop20Regular />,
+      badge: context ? context.sessions.length : undefined
+    },
+    {
+      id: "messages",
+      label: "沟通与决策",
+      icon: <Chat20Regular />,
+      badge: pendingReplyCount > 0 ? `待答 ${pendingReplyCount}` : undefined,
+      badgeTone: "tq-pill-brand"
+    }
+  ];
+
+  const adminNavItems: Array<{
+    id: NavSection;
+    label: string;
+    icon: React.ReactNode;
+  }> = [{ id: "admin", label: "项目与凭据", icon: <Settings20Regular /> }];
+
+  function renderNavButton(item: {
+    id: NavSection;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeTone?: string;
+  }) {
+    return (
+      <button
+        key={item.id}
+        type="button"
+        className="tq-nav-item"
+        aria-current={nav === item.id ? "page" : undefined}
+        onClick={() => setNav(item.id)}
+      >
+        <span className="tq-nav-item-main">
+          {item.icon}
+          <span>{item.label}</span>
+        </span>
+        {item.badge !== undefined ? (
+          <span className={`tq-pill tq-tabular ${item.badgeTone ?? "tq-pill-neutral"}`}>
+            {item.badge}
+          </span>
+        ) : null}
+      </button>
+    );
+  }
 
   return (
     <div className="tq-shell">
       <header className="tq-topbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <Title3 as="h1" style={{ margin: 0 }}>
-            同契 · Tongqi
-          </Title3>
+        <div className="tq-topbar-left">
+          <div className="tq-breadcrumb" aria-label="当前位置">
+            <span style={{ fontWeight: 600, color: "var(--tq-text-secondary)", whiteSpace: "nowrap" }}>
+              同契
+            </span>
+            {projects.length > 0 ? (
+              <>
+                <span className="tq-breadcrumb-sep" aria-hidden="true">
+                  /
+                </span>
+                <Select
+                  aria-label="切换当前项目"
+                  className="tq-project-select"
+                  value={selectedProjectId ?? ""}
+                  onChange={(e) => {
+                    setSelectedProjectId(e.target.value);
+                    setSelectedTaskId(null);
+                  }}
+                  disabled={busy}
+                >
+                  {projects.map((p) => (
+                    <option key={p.projectId} value={p.projectId}>
+                      {p.name} ({ROLE_META[p.role].label})
+                    </option>
+                  ))}
+                </Select>
+              </>
+            ) : null}
+            <span className="tq-breadcrumb-sep" aria-hidden="true">
+              /
+            </span>
+            <h1 className="tq-breadcrumb-current">{activeNavLabel}</h1>
+          </div>
 
           {health?.mode === "contract-mock" ? (
-            <Badge appearance="tint" color="warning">
-              模拟契约端点（非最终核心）
-            </Badge>
-          ) : null}
-
-          {projects.length > 0 ? (
-            <Select
-              aria-label="切换当前项目"
-              value={selectedProjectId ?? ""}
-              onChange={(e) => {
-                setSelectedProjectId(e.target.value);
-                setSelectedTaskId(null);
-              }}
-              disabled={busy}
-              style={{ minWidth: 160 }}
-            >
-              {projects.map((p) => (
-                <option key={p.projectId} value={p.projectId}>
-                  {p.name} ({ROLE_META[p.role].label})
-                </option>
-              ))}
-            </Select>
+            <span className="tq-pill tq-pill-warning">
+              模拟契约端点
+            </span>
           ) : null}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div className="tq-topbar-right">
+          <button
+            type="button"
+            className="tq-cmd-trigger"
+            aria-label="打开命令面板"
+            onClick={() => {
+              setUserMenuOpen(false);
+              setCmdOpen(true);
+            }}
+          >
+            <span className="tq-cmd-trigger-main">
+              <Search16Regular aria-hidden="true" style={{ flex: "none" }} />
+              <span className="tq-cmd-trigger-label">搜索或跳转…</span>
+            </span>
+            <kbd className="tq-kbd">{shortcutLabel}</kbd>
+          </button>
+
           {selectedProjectId ? (
             <>
               <Tooltip content={syncStatus.detail} relationship="description">
-                <Badge appearance="tint" color={syncBadgeColor} data-testid="sync-status-badge">
+                <Badge
+                  appearance="tint"
+                  color={syncBadgeColor}
+                  data-testid="sync-status-badge"
+                  className="tq-tabular"
+                >
                   {syncBadgeText}
                 </Badge>
               </Tooltip>
@@ -820,7 +996,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
               <Button
                 size="small"
                 appearance="subtle"
-                icon={<ArrowSync20Regular />}
+                icon={<ArrowSync16Regular />}
                 aria-label="立即重连并同步最新状态"
                 disabled={busy}
                 onClick={() => {
@@ -828,7 +1004,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                   if (selectedProjectId) void fetchContext(selectedProjectId, readToken, false);
                 }}
               >
-                同步
+                <span className="tq-mobile-hide-label">同步</span>
               </Button>
 
               <Button
@@ -837,86 +1013,129 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                 icon={<PlugConnected20Regular />}
                 onClick={() => setNav("sessions")}
               >
-                {hasActivePanelSession
-                  ? `会话：${currentPanelSession?.device}`
-                  : currentPanelSession
-                    ? "会话离线 · 需恢复"
-                    : "开启面板会话"}
+                <span className="tq-mobile-hide-label">
+                  {hasActivePanelSession
+                    ? `会话：${currentPanelSession?.device}`
+                    : currentPanelSession
+                      ? "会话离线 · 需恢复"
+                      : "开启面板会话"}
+                </span>
               </Button>
             </>
           ) : null}
 
-          <Button
-            size="small"
-            appearance="subtle"
-            icon={mode === "light" ? <WeatherMoon20Regular /> : <WeatherSunny20Regular />}
-            aria-label={mode === "light" ? "切换深色主题" : "切换浅色主题"}
-            onClick={toggleTheme}
-          />
+          <ThemeSwitcher />
 
-          <Badge appearance="outline" color="informative">
-            {auth.username}
-          </Badge>
+          <div className="tq-user-menu" ref={userMenuRef}>
+            <button
+              ref={userTriggerRef}
+              type="button"
+              className="tq-user-trigger"
+              aria-label="用户菜单"
+              aria-haspopup="true"
+              aria-expanded={userMenuOpen}
+              aria-controls={userMenuOpen ? "tq-user-menu-popover" : undefined}
+              onClick={() => setUserMenuOpen((prev) => !prev)}
+            >
+              <span className="tq-user-avatar" aria-hidden="true">
+                {userInitial}
+              </span>
+              <span className="tq-user-name">{auth.username}</span>
+              <ChevronDown16Regular
+                aria-hidden="true"
+                style={{
+                  color: "var(--tq-text-muted)",
+                  transform: userMenuOpen ? "rotate(180deg)" : undefined,
+                  transition: "transform var(--tq-transition)",
+                  flex: "none"
+                }}
+              />
+            </button>
 
-          <Button
-            size="small"
-            appearance="subtle"
-            icon={<SignOut20Regular />}
-            onClick={onSignOut}
-          >
-            退出
-          </Button>
+            {userMenuOpen ? (
+              <div
+                id="tq-user-menu-popover"
+                className="tq-user-popover"
+                aria-label="用户操作菜单"
+              >
+                <div className="tq-user-menu-head">
+                  <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--tq-text)", wordBreak: "break-all" }}>
+                    {auth.username}
+                  </span>
+                  <span style={{ fontSize: 12, color: "var(--tq-text-muted)" }}>
+                    {selectedProjectId && context
+                      ? `当前角色：${ROLE_META[context.project.role].label}`
+                      : "已登录同契中枢"}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  className="tq-user-menu-item"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setCmdOpen(true);
+                  }}
+                >
+                  <span className="tq-user-menu-item-main">
+                    <Search16Regular aria-hidden="true" />
+                    <span>打开命令面板</span>
+                  </span>
+                  <kbd className="tq-kbd">{shortcutLabel}</kbd>
+                </button>
+
+                <button
+                  type="button"
+                  className="tq-user-menu-item tq-user-menu-item-danger"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    onSignOut();
+                  }}
+                >
+                  <span className="tq-user-menu-item-main">
+                    <SignOut20Regular aria-hidden="true" style={{ width: 16, height: 16 }} />
+                    <span>退出</span>
+                  </span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </header>
 
       <div className="tq-body">
         <nav className="tq-nav" aria-label="看板导航">
-          {(
-            [
-              { id: "overview", label: "总览", icon: <Board20Regular /> },
-              {
-                id: "tasks",
-                label: `任务与范围${context ? ` (${context.tasks.length})` : ""}`,
-                icon: <BranchFork20Regular />
-              },
-              {
-                id: "conflicts",
-                label: `冲突雷达${context ? ` (${context.conflicts.length})` : ""}`,
-                icon: <Warning20Regular />
-              },
-              {
-                id: "dependencies",
-                label: `依赖与契约${context ? ` (${context.contracts.length})` : ""}`,
-                icon: <DocumentText20Regular />
-              },
-              {
-                id: "sessions",
-                label: `设备与会话${context ? ` (${context.sessions.length})` : ""}`,
-                icon: <Laptop20Regular />
-              },
-              {
-                id: "messages",
-                label: `沟通与决策${pendingReplyCount > 0 ? ` · 待答 ${pendingReplyCount}` : ""}`,
-                icon: <Chat20Regular />
-              },
-              { id: "admin", label: "项目与凭据", icon: <Settings20Regular /> }
-            ] as const
-          ).map((item) => (
-            <Button
-              key={item.id}
-              className="tq-nav-item"
-              appearance={nav === item.id ? "primary" : "subtle"}
-              icon={item.icon}
-              aria-current={nav === item.id ? "page" : undefined}
-              onClick={() => setNav(item.id)}
-            >
-              {item.label}
-            </Button>
-          ))}
+          <div className="tq-nav-brand">
+            <span className="tq-brand-mark" aria-hidden="true">
+              <Grid20Regular style={{ width: 17, height: 17 }} />
+            </span>
+            <span className="tq-nav-brand-text">
+              <span className="tq-nav-brand-title">同契 · Tongqi</span>
+              <span className="tq-nav-brand-sub">AI 协作中枢</span>
+            </span>
+          </div>
+
+          <div className="tq-nav-group">
+            <span className="tq-nav-group-label">工作空间</span>
+            {workspaceNavItems.map(renderNavButton)}
+          </div>
+
+          <div className="tq-nav-group">
+            <span className="tq-nav-group-label">管理与准入</span>
+            {adminNavItems.map(renderNavButton)}
+          </div>
         </nav>
 
         <main id="main-content" className="tq-main" tabIndex={-1}>
-          <div aria-live="polite" style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: bannerError || bannerInfo || staleRecoveryNotice ? 14 : 0 }}>
+          <div
+            aria-live="polite"
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              marginBottom: bannerError || bannerInfo || staleRecoveryNotice ? 16 : 0
+            }}
+          >
             {staleRecoveryNotice ? (
               <MessageBar intent="warning" role="alert">
                 <MessageBarBody>
@@ -954,47 +1173,39 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
             ) : null}
           </div>
 
-          {(nav === "admin" || (!loadingProjects && projects.length === 0)) &&
-            <GithubAccount token={auth.token} reload={loadProjects} />}
           {loadingProjects ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 24 }}>
-              <Spinner size="small" />
-              <Body1>正在加载项目列表…</Body1>
-            </div>
+            <ProjectsLoadingSkeleton />
           ) : projects.length === 0 ? (
-            <Body1>没有可访问的项目。请确认成员及仓库准入、GitHub 分诊以上权限和组织 SSO，获批后请重新登录。</Body1>
+            <GithubAccount token={auth.token} reload={loadProjects} hasProjects={false} projectCount={0} />
           ) : loadingContext && !context ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 24 }}>
-              <Spinner size="small" />
-              <Body1>正在加载项目协作快照…</Body1>
-            </div>
+            <WorkspaceSnapshotSkeleton />
           ) : context ? (
             <>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  flexWrap: "wrap",
-                  marginBottom: 14
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <Body2>
-                    <strong>{context.project.name}</strong>
-                  </Body2>
-                  <Badge appearance="outline" color="brand">
+              <div className="tq-project-summary">
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                  <strong style={{ fontSize: 14, color: "var(--tq-text)" }}>{context.project.name}</strong>
+                  <span className="tq-pill tq-pill-brand">
                     角色：{ROLE_META[context.project.role].label}
-                  </Badge>
-                  <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
+                  </span>
+                  <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-muted)" }}>
                     已登记仓库 {context.repos.length} · 成员 {context.members.length}
                   </Caption1>
                 </div>
-                <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
+                <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-muted)" }}>
                   快照游标 #{context.cursor}
                 </Caption1>
               </div>
+
+              {nav === "admin" ? (
+                <div style={{ marginBottom: 16 }}>
+                  <GithubAccount
+                    token={auth.token}
+                    reload={loadProjects}
+                    hasProjects={true}
+                    projectCount={projects.length}
+                  />
+                </div>
+              ) : null}
 
               {nav === "overview" ? (
                 <OverviewPanel
@@ -1084,6 +1295,26 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           ) : null}
         </main>
       </div>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        context={context}
+        authToken={auth.token}
+        onSelectProject={(id) => {
+          setSelectedProjectId(id);
+          setSelectedTaskId(null);
+        }}
+        onNavigate={setNav}
+        onSelectTask={handleJumpToTask}
+        onSyncNow={() => {
+          void realtimeRef.current?.reconnectNow();
+          if (selectedProjectId) void fetchContext(selectedProjectId, readToken, false);
+        }}
+        onSignOut={onSignOut}
+      />
     </div>
   );
 }

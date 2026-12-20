@@ -15,6 +15,7 @@ import {
 import { githubCallback, setupRequest, type SetupSession, type SetupStatus } from "@/lib/setup";
 import type { StoredUserAuth } from "@/lib/storage";
 import { AuthView } from "./AuthView";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 
 const steps = ["验证部署", "注册应用", "确认账号", "进入中枢"];
 const titles = ["欢迎使用同契", "注册 GitHub App", "确认中枢管理员", "安装完成"];
@@ -89,7 +90,9 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
       switch (failure instanceof Error ? failure.message : "") {
         case "UNAUTHENTICATED":
           setSession(null);
-          setError(session ? "安装会话已过期。重新输入口令即可恢复进度。" : "安装口令无效，请核对后重试。");
+          setError(
+            session ? "安装会话已过期。重新输入口令即可恢复进度。" : "安装口令无效，请核对后重试。"
+          );
           break;
         case "CONFLICT":
           recheck("安装进度已变化。请回到原安装地址，重新验证部署权限以继续。");
@@ -191,10 +194,21 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
   if (status?.phase === "configured") {
     return <AuthView notice={notice} onAuthenticated={onAuthenticated} />;
   }
+
   if (!status && !error) {
     return (
       <main className="setup" id="main-content">
-        <Spinner label="正在检查中枢配置…" />
+        <div
+          className="tq-card"
+          style={{
+            padding: "28px 36px",
+            display: "grid",
+            placeItems: "center",
+            gap: 12
+          }}
+        >
+          <Spinner label="正在检查中枢配置…" />
+        </div>
       </main>
     );
   }
@@ -204,49 +218,71 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
       <div className="setup-panel">
         <aside className="setup-rail">
           <div className="setup-brand">
-            <BranchFork24Regular /> 同契 <span>首次安装</span>
+            <BranchFork24Regular aria-hidden="true" /> 同契 <span>首次安装</span>
           </div>
           <ol aria-label="安装进度">
             {steps.map((label, index) => (
-              <li key={label} aria-current={step === index ? "step" : undefined} data-done={step > index}>
-                <span>{step > index ? <Checkmark16Regular aria-label="已完成" /> : index + 1}</span>
+              <li
+                key={label}
+                aria-current={step === index ? "step" : undefined}
+                data-done={step > index}
+              >
+                <span className="tq-tabular">
+                  {step > index ? <Checkmark16Regular aria-label="已完成" /> : index + 1}
+                </span>
                 {label}
               </li>
             ))}
           </ol>
-          <span className="setup-origin">{location.origin}</span>
+          <span className="setup-origin mono">{location.origin}</span>
         </aside>
+
         <section className="setup-stage" aria-labelledby="setup-title">
-          <header aria-live="polite">
-            <small>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              flexWrap: "wrap"
+            }}
+          >
+            <small className="tq-tabular" style={{ fontWeight: 600 }}>
               第 {step + 1} 步，共 {steps.length} 步
             </small>
+            <ThemeSwitcher compact />
+          </div>
+
+          <header aria-live="polite" style={{ marginTop: -6 }}>
             <h1 id="setup-title">{titles[step]}</h1>
           </header>
+
           {step === 0 && (
-            <p>
+            <p style={{ color: "var(--tq-text-secondary)" }}>
               先验证部署权限，再到 GitHub
               注册应用。完成身份核验后，注册应用的个人账号将成为本站唯一的中枢管理员。
             </p>
           )}
+
           {(status?.phase === "locked" || error) && (
             <div role="alert" className="setup-alert">
-              <ErrorCircle20Regular />
+              <ErrorCircle20Regular aria-hidden="true" />
               <span>{status?.phase === "locked" ? lockedMessage(status.reason) : error}</span>
             </div>
           )}
+
           {status?.phase !== "setup" ? (
             <div className="setup-actions">
-              <Button icon={<ArrowSync20Regular />} onClick={() => recheck()}>
+              <Button appearance="outline" icon={<ArrowSync20Regular />} onClick={() => recheck()}>
                 重新检查
               </Button>
             </div>
           ) : account ? (
             <>
-              <p>
+              <p style={{ color: "var(--tq-text)" }}>
                 <strong>@{account.username}</strong> 已通过 GitHub 验证并绑定为中枢管理员。
               </p>
-              <p className="setup-note">
+              <p className="setup-note" style={{ color: "var(--tq-text-secondary)" }}>
                 接下来，在「管理本站准入」邀请成员（包括自己）。安装应用后按仓库批准权限，再同步 GitHub 权限。
               </p>
               <div className="setup-actions">
@@ -270,9 +306,11 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                 unlock();
               }}
             >
-              <label htmlFor="setup-token">安装口令</label>
+              <label htmlFor="setup-token" style={{ fontWeight: 500, fontSize: 13.5 }}>
+                安装口令
+              </label>
               <div className="setup-token">
-                <Key20Regular />
+                <Key20Regular aria-hidden="true" />
                 <input
                   id="setup-token"
                   ref={token}
@@ -286,7 +324,8 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                 />
               </div>
               <p className="setup-hint">
-                请在服务器部署目录的 <code>.env</code> 或 <code>.env.external</code> 文件中查找此值。
+                请在服务器部署目录的 <code className="mono">.env</code> 或{" "}
+                <code className="mono">.env.external</code> 文件中查找此值。
                 请勿输入加密密钥或 GitHub 密码。普通成员请等待部署者完成安装。
               </p>
               <div className="setup-actions">
@@ -306,26 +345,33 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
             <>
               {app ? (
                 <>
-                  <p>
+                  <p style={{ color: "var(--tq-text-secondary)" }}>
                     请用注册应用的个人账号登录 GitHub。只有数字 ID 一致才会绑定管理员。待确认配置保留 24
                     小时。
                   </p>
-                  <div className="setup-note">
-                    <strong>@{app.login}</strong> · GitHub ID {app.githubId}
-                    <br />
-                    应用 · {app.slug}
-                    <br />
-                    确认截止时间 ·{" "}
-                    <time dateTime={app.expiresAt}>{new Date(app.expiresAt).toLocaleString("zh-CN")}</time>
+                  <div className="setup-note" style={{ display: "grid", gap: 4 }}>
+                    <div>
+                      <strong>@{app.login}</strong> ·{" "}
+                      <span className="tq-tabular">GitHub ID {app.githubId}</span>
+                    </div>
+                    <div>
+                      应用 · <span className="mono">{app.slug}</span>
+                    </div>
+                    <div>
+                      确认截止时间 ·{" "}
+                      <time className="tq-tabular" dateTime={app.expiresAt}>
+                        {new Date(app.expiresAt).toLocaleString("zh-CN")}
+                      </time>
+                    </div>
                   </div>
                 </>
               ) : (
                 <>
-                  <p>
+                  <p style={{ color: "var(--tq-text-secondary)" }}>
                     在 GitHub 使用将担任管理员的个人账号，输入应用名称并确认创建。回调地址、Webhook
                     和只读权限已填好。
                   </p>
-                  <p className="setup-note">
+                  <p className="setup-note" style={{ color: "var(--tq-text-secondary)" }}>
                     请选择个人账号注册。此应用对外公开，之后也能安装到组织仓库。本站仍按邀请和逐仓审批开放访问。
                   </p>
                 </>
@@ -337,14 +383,21 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
               </p>
               <div className="setup-actions">
                 {waitingUntil ? (
-                  <Button onClick={() => pending.current?.abort()}>停止等待</Button>
+                  <Button appearance="outline" onClick={() => pending.current?.abort()}>
+                    停止等待
+                  </Button>
                 ) : (
                   <>
-                    <Button icon={<ArrowLeft20Regular />} disabled={busy} onClick={() => leave(session)}>
+                    <Button
+                      appearance="outline"
+                      icon={<ArrowLeft20Regular />}
+                      disabled={busy}
+                      onClick={() => leave(session)}
+                    >
                       {app ? "返回验证部署" : "返回上一步"}
                     </Button>
                     {app && (
-                      <Button disabled={busy} onClick={() => reset(session)}>
+                      <Button appearance="subtle" disabled={busy} onClick={() => reset(session)}>
                         重新注册
                       </Button>
                     )}

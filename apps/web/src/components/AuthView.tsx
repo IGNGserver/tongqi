@@ -1,9 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Badge, Body1, Button, Caption1, Card, Title2 } from "@fluentui/react-components";
+import { Body1, Button, Caption1, Title2 } from "@fluentui/react-components";
+import {
+  BranchFork24Regular,
+  Info20Regular,
+  LockClosed20Regular,
+  Open16Regular
+} from "@fluentui/react-icons";
 import { callV1 } from "@/lib/api";
 import type { StoredUserAuth } from "@/lib/storage";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 
 interface AuthViewProps {
   notice?: string | null;
@@ -67,29 +74,131 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
   }
 
   return (
-    <main
-      id="main-content"
-      style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}
-    >
-      <Card style={{ maxWidth: 440, padding: 28, gap: 16 }}>
-        <Badge appearance="tint" color="brand">
-          多项目协作看板
-        </Badge>
-        <Title2 as="h1">登录同契</Title2>
-        <Body1>
-          本站仅限受邀成员。使用自己的 GitHub 账号登录，访问已获本站批准且你具有分诊或更高权限的仓库。
-        </Body1>
-        {message && <Body1 role="status">{message}</Body1>}
-        <Button appearance="primary" size="large" disabled={busy} onClick={() => void login()}>
-          {busy ? "正在验证…" : url ? "重新开始登录" : "使用 GitHub 登录"}
-        </Button>
-        {url && (
-          <a href={url} target="_blank" rel="noopener noreferrer">
-            未打开新窗口？继续在 GitHub 授权
-          </a>
+    <main id="main-content" className="tq-auth-wrap">
+      <div
+        className="tq-auth-card"
+        style={{
+          width: "min(100%, 440px)",
+          padding: "clamp(24px, 4vw, 32px)",
+          display: "grid",
+          gap: 18
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap"
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              color: "var(--tq-text)"
+            }}
+          >
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 12,
+                background: "var(--tq-accent-soft)",
+                color: "var(--tq-accent)",
+                display: "grid",
+                placeItems: "center",
+                flexShrink: 0
+              }}
+              aria-hidden="true"
+            >
+              <BranchFork24Regular />
+            </div>
+            <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em" }}>同契</span>
+          </div>
+          <ThemeSwitcher compact />
+        </div>
+
+        <div style={{ display: "grid", gap: 10 }}>
+          <span className="tq-pill tq-pill-brand" style={{ width: "fit-content" }}>
+            多项目协作看板
+          </span>
+          <Title2 as="h1" style={{ margin: 0, color: "var(--tq-text)" }}>
+            登录同契
+          </Title2>
+          <Body1 style={{ color: "var(--tq-text-secondary)", lineHeight: 1.65 }}>
+            本站仅限受邀成员。使用自己的 GitHub 账号登录，访问已获本站批准且你具有分诊或更高权限的仓库。
+          </Body1>
+        </div>
+
+        {message && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 8,
+              padding: "10px 12px",
+              borderRadius: "var(--tq-radius-inner)",
+              background: "var(--tq-pill-warning-bg)",
+              color: "var(--tq-pill-warning-fg)",
+              fontSize: 13.5,
+              lineHeight: 1.5
+            }}
+          >
+            <Info20Regular aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{message}</span>
+          </div>
         )}
-        <Caption1>授权后回到这个标签页。登录凭据只保存在本次标签页会话中。</Caption1>
-      </Card>
+
+        <div style={{ display: "grid", gap: 10 }}>
+          <Button appearance="primary" size="large" disabled={busy} onClick={() => void login()}>
+            {busy ? "正在验证…" : url ? "重新开始登录" : "使用 GitHub 登录"}
+          </Button>
+          {url && (
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                fontSize: 13,
+                fontWeight: 500,
+                color: "var(--tq-accent-text)",
+                textDecoration: "none",
+                padding: "4px 0"
+              }}
+            >
+              未打开新窗口？继续在 GitHub 授权
+              <Open16Regular aria-hidden="true" />
+            </a>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 8,
+            paddingTop: 12,
+            borderTop: "1px solid var(--tq-border)",
+            color: "var(--tq-text-muted)"
+          }}
+        >
+          <LockClosed20Regular
+            aria-hidden="true"
+            style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2 }}
+          />
+          <Caption1 style={{ lineHeight: 1.5 }}>
+            授权后回到这个标签页。登录凭据只保存在本次标签页会话中。
+          </Caption1>
+        </div>
+      </div>
     </main>
   );
 }

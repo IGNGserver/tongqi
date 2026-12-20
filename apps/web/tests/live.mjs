@@ -222,7 +222,10 @@ try {
   assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
   await page.getByLabel("切换当前项目").selectOption(projectId);
   await visible("demo/atlas");
-  await expectLockedWizard(() => button("退出").click());
+  await expectLockedWizard(async () => {
+    await page.getByRole("button", { name: /用户菜单/ }).click();
+    await button("退出").click();
+  });
   await call("list_projects", {}, access, 401);
   await call("get_context", p, panel, 401);
   await call("get_context", p, session.token);

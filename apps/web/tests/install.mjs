@@ -311,6 +311,7 @@ try {
   await checkStorage();
   phase = "normal GitHub login";
   const loggedOut = page.waitForResponse(origin + "/v1/logout");
+  await page.getByRole("button", { name: /用户菜单/ }).click();
   await button("退出").click();
   assert.equal((await loggedOut).status(), 200);
   actor = { ...owner, id: 735 };
