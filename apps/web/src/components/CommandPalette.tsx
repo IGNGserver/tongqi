@@ -33,6 +33,7 @@ import { CONFLICT_META, isSessionOnlineAt, PROGRESS_META, ROLE_META } from "@/li
 
 export interface CommandPaletteProps {
   open: boolean;
+  autoIssueCliCode?: boolean;
   onClose: () => void;
   projects: Project[];
   selectedProjectId: string | null;
@@ -65,11 +66,11 @@ interface PaletteItem {
 }
 
 const GROUP_ORDER: ReadonlyArray<{ id: CommandGroupId; label: string }> = [
-  { id: "nav", label: "导航与视图" },
+  { id: "nav", label: "页面" },
   { id: "projects", label: "切换项目" },
-  { id: "items", label: "任务与冲突直达" },
-  { id: "theme", label: "主题与外观" },
-  { id: "actions", label: "快捷操作" }
+  { id: "items", label: "任务与冲突" },
+  { id: "theme", label: "外观" },
+  { id: "actions", label: "常用操作" }
 ];
 
 const CLI_CODE_TTL_SEC = 60;
@@ -119,6 +120,7 @@ function matchesQuery(item: PaletteItem, tokens: readonly string[]): boolean {
 
 export function CommandPalette({
   open,
+  autoIssueCliCode = false,
   onClose,
   projects,
   selectedProjectId,
@@ -184,7 +186,7 @@ export function CommandPalette({
       setCliCode("");
       setCliExpiresAt(null);
       setCliRemainingSec(0);
-      setCliError("当前未登录或会话凭据不可用，无法生成 CLI 登录码。");
+      setCliError("当前未登录，暂时无法获取命令行登录码。");
       return;
     }
     if (cliAbortRef.current) {
@@ -270,6 +272,10 @@ export function CommandPalette({
       inputRef.current?.focus();
     }, 0);
 
+    if (autoIssueCliCode) {
+      void handleIssueCliCode();
+    }
+
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -289,7 +295,7 @@ export function CommandPalette({
       }
       lastFocusedRef.current = null;
     };
-  }, [open, clearCliState]);
+  }, [open, autoIssueCliCode, clearCliState, handleIssueCliCode]);
 
   // 60-second auto-clear countdown for one-time CLI login code
   useEffect(() => {
@@ -338,98 +344,100 @@ export function CommandPalette({
       ? context.messages.filter((m) => m.needsReply).length
       : undefined;
 
-    // 1. Navigation & Views
-    const navDefs: Array<{
-      section: NavSection;
-      label: string;
-      subtitle: string;
-      keywords: string;
-      badge?: string;
-      badgeVariant?: PillVariant;
-      icon: React.ReactNode;
-    }> = [
-      {
-        section: "overview",
-        label: "总览",
-        subtitle: "项目 KPI 指标、实时活动与冲突摘要",
-        keywords: "overview dashboard home kpi 总览 仪表盘 首页 概况",
-        icon: <Home20Regular aria-hidden style={ICON_STYLE} />
-      },
-      {
-        section: "tasks",
-        label: "任务与范围",
-        subtitle: "看板列表、范围编辑、进度与交接",
-        keywords: "tasks board scope list 任务 范围 看板 列表",
-        badge: taskCount !== undefined ? `${taskCount}` : undefined,
-        badgeVariant: "neutral",
-        icon: <TaskListSquareLtr20Regular aria-hidden style={ICON_STYLE} />
-      },
-      {
-        section: "conflicts",
-        label: "冲突雷达",
-        subtitle: "文件重叠、契约冲突与独占阻塞检测",
-        keywords: "conflicts radar overlap risk 冲突 雷达 重叠 风险 阻塞",
-        badge: conflictCount !== undefined && conflictCount > 0 ? `${conflictCount}` : undefined,
-        badgeVariant: conflictCount && conflictCount > 0 ? "danger" : "neutral",
-        icon: <Warning20Regular aria-hidden style={ICON_STYLE} />
-      },
-      {
-        section: "dependencies",
-        label: "依赖与契约",
-        subtitle: "任务依赖关系、合入顺序与共享契约",
-        keywords: "dependencies contracts api schema 依赖 契约 接口 数据结构",
-        badge:
-          context && context.contracts.length > 0 ? `${context.contracts.length}` : undefined,
-        badgeVariant: "neutral",
-        icon: <BranchFork20Regular aria-hidden style={ICON_STYLE} />
-      },
-      {
-        section: "sessions",
-        label: "设备与会话",
-        subtitle: "在线终端、心跳状态与当前持租",
-        keywords: "sessions devices heartbeat online 设备 会话 终端 心跳 在线",
-        badge: onlineCount !== undefined ? `${onlineCount} 在线` : undefined,
-        badgeVariant: onlineCount && onlineCount > 0 ? "success" : "neutral",
-        icon: <Laptop20Regular aria-hidden style={ICON_STYLE} />
-      },
-      {
-        section: "messages",
-        label: "沟通与决策",
-        subtitle: "协作提问、通知与最终决策记录",
-        keywords: "messages decisions chat ask reply 沟通 消息 决策 提问 回复",
-        badge:
-          pendingMsgCount !== undefined && pendingMsgCount > 0
-            ? `${pendingMsgCount} 待回复`
-            : undefined,
-        badgeVariant: pendingMsgCount && pendingMsgCount > 0 ? "warning" : "neutral",
-        icon: <Chat20Regular aria-hidden style={ICON_STYLE} />
-      },
-      {
-        section: "admin",
-        label: "项目与凭据 / 准入管理",
-        subtitle: "成员角色、仓库绑定、Agent 凭据与 GitHub 准入",
-        keywords:
-          "admin settings credentials admissions github webhook 项目 凭据 准入 管理 设置 仓库 成员",
-        icon: <Settings20Regular aria-hidden style={ICON_STYLE} />
-      }
-    ];
-
-    for (const def of navDefs) {
-      items.push({
-        id: `nav-${def.section}`,
-        group: "nav",
-        groupLabel: "导航与视图",
-        label: def.label,
-        subtitle: def.subtitle,
-        badge: def.badge,
-        badgeVariant: def.badgeVariant,
-        keywords: def.keywords,
-        icon: def.icon,
-        action: () => {
-          onNavigate(def.section);
-          handleClose();
+    // 1. Pages (only when user has projects)
+    if (projects.length > 0) {
+      const navDefs: Array<{
+        section: NavSection;
+        label: string;
+        subtitle: string;
+        keywords: string;
+        badge?: string;
+        badgeVariant?: PillVariant;
+        icon: React.ReactNode;
+      }> = [
+        {
+          section: "overview",
+          label: "总览",
+          subtitle: "项目进展、在线设备、冲突与最近动态",
+          keywords: "overview dashboard home kpi 总览 仪表盘 首页 概况",
+          icon: <Home20Regular aria-hidden style={ICON_STYLE} />
+        },
+        {
+          section: "tasks",
+          label: "任务",
+          subtitle: "任务列表、改动范围、进度与交接",
+          keywords: "tasks board scope list 任务 任务与范围 范围 看板 列表",
+          badge: taskCount !== undefined && taskCount > 0 ? `${taskCount}` : undefined,
+          badgeVariant: "neutral",
+          icon: <TaskListSquareLtr20Regular aria-hidden style={ICON_STYLE} />
+        },
+        {
+          section: "conflicts",
+          label: "改动冲突",
+          subtitle: "发现改到同一文件或接口的任务",
+          keywords: "conflicts radar overlap 冲突雷达 改动冲突 冲突 雷达 重叠 风险 阻塞",
+          badge: conflictCount !== undefined && conflictCount > 0 ? `${conflictCount}` : undefined,
+          badgeVariant: conflictCount && conflictCount > 0 ? "danger" : "neutral",
+          icon: <Warning20Regular aria-hidden style={ICON_STYLE} />
+        },
+        {
+          section: "dependencies",
+          label: "依赖与约定",
+          subtitle: "合并先后顺序与共享接口约定",
+          keywords: "dependencies contracts api schema 依赖与契约 依赖与约定 依赖 契约 约定 接口 数据结构",
+          badge:
+            context && context.contracts.length > 0 ? `${context.contracts.length}` : undefined,
+          badgeVariant: "neutral",
+          icon: <BranchFork20Regular aria-hidden style={ICON_STYLE} />
+        },
+        {
+          section: "sessions",
+          label: "在线设备",
+          subtitle: "查看当前在线成员与本机协作状态",
+          keywords: "sessions devices heartbeat online 设备与会话 在线设备 设备 会话 终端 心跳 在线",
+          badge: onlineCount !== undefined && onlineCount > 0 ? `${onlineCount} 在线` : undefined,
+          badgeVariant: onlineCount && onlineCount > 0 ? "success" : "neutral",
+          icon: <Laptop20Regular aria-hidden style={ICON_STYLE} />
+        },
+        {
+          section: "messages",
+          label: "消息与结论",
+          subtitle: "团队提问、回复、同步与拍板结论",
+          keywords: "messages decisions chat ask reply 沟通与决策 消息与结论 沟通 消息 决策 结论 提问 回复",
+          badge:
+            pendingMsgCount !== undefined && pendingMsgCount > 0
+              ? `待回 ${pendingMsgCount}`
+              : undefined,
+          badgeVariant: pendingMsgCount && pendingMsgCount > 0 ? "warning" : "neutral",
+          icon: <Chat20Regular aria-hidden style={ICON_STYLE} />
+        },
+        {
+          section: "admin",
+          label: "项目设置",
+          subtitle: "成员、仓库、AI 工具连接与 GitHub 权限",
+          keywords:
+            "admin settings credentials admissions github webhook 项目与凭据 准入管理 项目设置 项目 凭据 准入 管理 设置 仓库 成员",
+          icon: <Settings20Regular aria-hidden style={ICON_STYLE} />
         }
-      });
+      ];
+
+      for (const def of navDefs) {
+        items.push({
+          id: `nav-${def.section}`,
+          group: "nav",
+          groupLabel: "页面",
+          label: def.label,
+          subtitle: def.subtitle,
+          badge: def.badge,
+          badgeVariant: def.badgeVariant,
+          keywords: def.keywords,
+          icon: def.icon,
+          action: () => {
+            onNavigate(def.section);
+            handleClose();
+          }
+        });
+      }
     }
 
     // 2. Switch Project
@@ -442,11 +450,10 @@ export function CommandPalette({
           group: "projects",
           groupLabel: "切换项目",
           label: proj.name,
-          subtitle: `${proj.projectId.slice(0, 8)}`,
-          badge: roleLabel,
+          subtitle: `角色：${roleLabel}`,
+          badge: isCurrent ? "当前" : roleLabel,
           badgeVariant: isCurrent ? "brand" : "neutral",
-          secondaryBadge: isCurrent ? "当前" : undefined,
-          keywords: `project switch 项目 切换 ${proj.name} ${proj.projectId} ${proj.role} ${roleLabel}`,
+          keywords: `project switch 项目 切换 ${proj.name} ${proj.role} ${roleLabel}`,
           icon: <Folder20Regular aria-hidden style={ICON_STYLE} />,
           action: () => {
             onSelectProject(proj.projectId);
@@ -459,21 +466,30 @@ export function CommandPalette({
     // 3. Direct jump to tasks & conflicts
     if (context) {
       const tasksById = new Map(context.tasks.map((t) => [t.taskId, t]));
+      const sessionsById = new Map(context.sessions.map((s) => [s.sessionId, s]));
+      const membersById = new Map(context.members.map((m) => [m.userId, m]));
       const tasksSource =
         queryTokens.length > 0 ? context.tasks : context.tasks.slice(0, DEFAULT_TASKS_LIMIT);
 
       for (const task of tasksSource) {
         const meta = PROGRESS_META[task.progress];
+        const holder = task.sessionId ? sessionsById.get(task.sessionId) : undefined;
+        const holderMember = holder ? membersById.get(holder.userId) : undefined;
+        const holderSubtitle = holderMember
+          ? `负责人：${holderMember.username}`
+          : holder
+            ? `负责人：${holder.device}`
+            : "未认领";
         const bindingText = task.bindings.map((b) => `${b.repo} ${b.branch}`).join(" ");
         items.push({
           id: `task-${task.taskId}`,
           group: "items",
-          groupLabel: "任务与冲突直达",
+          groupLabel: "任务与冲突",
           label: task.title,
-          subtitle: `任务 · ${task.taskId.slice(0, 8)}`,
+          subtitle: holderSubtitle,
           badge: meta.label,
           badgeVariant: progressPillVariant(task.progress),
-          keywords: `task 任务 ${task.title} ${task.taskId} ${task.progress} ${meta.label} ${bindingText}`,
+          keywords: `task 任务 ${task.title} ${task.progress} ${meta.label} ${holderMember?.username ?? ""} ${bindingText}`,
           icon: <TaskListSquareLtr20Regular aria-hidden style={ICON_STYLE} />,
           action: () => {
             onSelectTask(task.taskId);
@@ -492,13 +508,12 @@ export function CommandPalette({
 
       conflictsSource.forEach((conflict, idx) => {
         const meta = CONFLICT_META[conflict.level];
-        const taskA = tasksById.get(conflict.taskId)?.title ?? conflict.taskId.slice(0, 8);
-        const taskB =
-          tasksById.get(conflict.otherTaskId)?.title ?? conflict.otherTaskId.slice(0, 8);
+        const taskA = tasksById.get(conflict.taskId)?.title ?? "任务";
+        const taskB = tasksById.get(conflict.otherTaskId)?.title ?? "任务";
         items.push({
           id: `conflict-${conflict.taskId}-${conflict.otherTaskId}-${idx}`,
           group: "items",
-          groupLabel: "任务与冲突直达",
+          groupLabel: "任务与冲突",
           label: conflict.scope.path,
           subtitle: `${taskA} ↔ ${taskB}`,
           badge: meta.shortLabel,
@@ -523,22 +538,22 @@ export function CommandPalette({
     }> = [
       {
         value: "system",
-        label: "跟随系统 (Auto)",
-        subtitle: "自动同步操作系统深浅外观",
+        label: "跟随系统（自动）",
+        subtitle: "自动同步电脑深浅外观",
         keywords: "theme auto system 主题 跟随系统 自动 外观",
         icon: <Desktop20Regular aria-hidden style={ICON_STYLE} />
       },
       {
         value: "light",
-        label: "浅色模式 (Light)",
-        subtitle: "温润浅灰画布与白色 Bento 卡片",
+        label: "浅色模式",
+        subtitle: "浅灰画布与白色卡片",
         keywords: "theme light 主题 浅色 亮色 白天 外观",
         icon: <WeatherSunny20Regular aria-hidden style={ICON_STYLE} />
       },
       {
         value: "dark",
-        label: "深色模式 (Dark)",
-        subtitle: "深炭灰画布与低眩光层次表面",
+        label: "深色模式",
+        subtitle: "深炭灰低眩光外观",
         keywords: "theme dark 主题 深色 暗色 夜间 外观",
         icon: <WeatherMoon20Regular aria-hidden style={ICON_STYLE} />
       }
@@ -549,7 +564,7 @@ export function CommandPalette({
       items.push({
         id: `theme-${def.value}`,
         group: "theme",
-        groupLabel: "主题与外观",
+        groupLabel: "外观",
         label: def.label,
         subtitle: def.subtitle,
         badge: isCurrent ? "当前" : undefined,
@@ -568,9 +583,9 @@ export function CommandPalette({
       items.push({
         id: "action-sync",
         group: "actions",
-        groupLabel: "快捷操作",
-        label: "立即同步最新状态",
-        subtitle: "刷新当前项目快照与事件流",
+        groupLabel: "常用操作",
+        label: "立即刷新状态",
+        subtitle: "重新拉取最新项目动态",
         keywords: "sync refresh reload 同步 刷新 更新 拉取 快照",
         icon: <ArrowSync20Regular aria-hidden style={ICON_STYLE} />,
         action: () => {
@@ -583,9 +598,9 @@ export function CommandPalette({
     items.push({
       id: "action-cli-code",
       group: "actions",
-      groupLabel: "快捷操作",
-      label: "生成 CLI 登录码",
-      subtitle: "签发 60 秒一次性登录码（tongqi login --code-stdin）",
+      groupLabel: "常用操作",
+      label: "获取命令行登录码",
+      subtitle: "生成 60 秒一次性登录码，供终端登录使用",
       keywords: "cli code login token 命令行 登录码 凭据 口令 签发 生成 tongqi",
       icon: <Key20Regular aria-hidden style={ICON_STYLE} />,
       keepOpen: true,
@@ -597,9 +612,9 @@ export function CommandPalette({
     items.push({
       id: "action-signout",
       group: "actions",
-      groupLabel: "快捷操作",
+      groupLabel: "常用操作",
       label: "退出登录",
-      subtitle: "清除当前浏览器会话并返回登录页",
+      subtitle: "退出当前账号并返回登录页",
       keywords: "sign out signout logout exit 退出 登出 注销",
       icon: <SignOut20Regular aria-hidden style={ICON_STYLE} />,
       action: () => {
@@ -736,9 +751,10 @@ export function CommandPalette({
       <div
         ref={dialogRef}
         className="tq-cmd-dialog"
+        data-testid="command-palette"
         role="dialog"
         aria-modal="true"
-        aria-label="命令面板"
+        aria-label="快速跳转与操作"
         onKeyDown={handleDialogKeyDown}
       >
         <div className="tq-cmd-input-row">
@@ -754,7 +770,7 @@ export function CommandPalette({
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            placeholder="搜索视图、项目、任务、冲突、主题或快捷操作…"
+            placeholder="搜索页面、项目、任务或常用操作…"
             aria-label="搜索命令"
             role="combobox"
             aria-expanded="true"
@@ -776,7 +792,7 @@ export function CommandPalette({
           <button
             type="button"
             onClick={handleClose}
-            aria-label="关闭命令面板"
+            aria-label="关闭快速跳转"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -815,7 +831,7 @@ export function CommandPalette({
             {cliBusy && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
                 <Key20Regular aria-hidden style={{ width: 16, height: 16, color: "var(--tq-accent-text)" }} />
-                <span>正在向中枢申请一次性 CLI 登录码…</span>
+                <span>正在生成一次性登录码…</span>
               </div>
             )}
 
@@ -871,7 +887,7 @@ export function CommandPalette({
                       aria-hidden
                       style={{ width: 16, height: 16, color: "var(--tq-pill-success-fg)" }}
                     />
-                    <span>一次性 CLI 登录码</span>
+                    <span>一次性命令行登录码</span>
                   </div>
                   <span className="tq-pill tq-pill-warning tq-tabular">
                     {cliRemainingSec}s 后自动清除
@@ -981,7 +997,7 @@ export function CommandPalette({
                 color: "var(--tq-text-muted)"
               }}
             >
-              没有匹配「{query.trim()}」的视图、项目、任务或操作。
+              没有匹配「{query.trim()}」的页面、项目、任务或操作。
             </div>
           ) : (
             groupedSections.map((group) => (

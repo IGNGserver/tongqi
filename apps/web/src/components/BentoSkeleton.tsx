@@ -165,7 +165,7 @@ export function WorkspaceSnapshotSkeleton() {
       aria-live="polite"
       style={{ display: "flex", flexDirection: "column", gap: 16 }}
     >
-      <span className="sr-only">正在拉取项目快照…</span>
+      <span className="sr-only">正在加载项目…</span>
       <KpiRowSkeleton />
       <BentoPanelsSkeleton />
     </div>

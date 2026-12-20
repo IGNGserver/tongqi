@@ -18,8 +18,8 @@ interface ThemeOption {
 const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     value: "system",
-    label: "Auto",
-    ariaLabel: "跟随系统主题 (Auto)",
+    label: "自动",
+    ariaLabel: "跟随系统（自动）",
     Icon: Desktop20Regular
   },
   {
@@ -68,11 +68,6 @@ export function ThemeSwitcher({ compact = false }: ThemeSwitcherProps) {
       role="radiogroup"
       aria-label="主题模式"
       data-compact={compact ? "true" : "false"}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        flexShrink: 0
-      }}
     >
       {THEME_OPTIONS.map((opt, idx) => {
         const active = preference === opt.value;
@@ -91,6 +86,7 @@ export function ThemeSwitcher({ compact = false }: ThemeSwitcherProps) {
             tabIndex={active ? 0 : -1}
             className="tq-theme-option"
             data-active={active ? "true" : "false"}
+            data-testid={`theme-option-${opt.value}`}
             onClick={() => setPreference(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
             style={

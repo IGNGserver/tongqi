@@ -146,7 +146,7 @@ async function run() {
     await page.getByText("分页接口").first().waitFor({ timeout: 10_000 });
     await page.getByText("导航面板").first().waitFor({ timeout: 10_000 });
     await page.getByText("游标缺失时读取第一页").first().waitFor({ timeout: 10_000 });
-    await page.getByTestId("sync-status-badge").filter({ hasText: "实时同步" }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor({ timeout: 10_000 });
 
     // 3b. Verify ThemeSwitcher 3-state capsule persists to localStorage and toggles dataset.theme
     const themeGroup = page.getByRole("radiogroup", { name: "主题模式" });
@@ -156,12 +156,12 @@ async function run() {
     await themeGroup.getByRole("radio", { name: /浅色模式/ }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
     assert.equal(await page.evaluate(() => localStorage.getItem("tongqi.web.theme.v1")), "light");
-    await themeGroup.getByRole("radio", { name: /Auto/ }).click();
+    await themeGroup.getByRole("radio", { name: /自动/ }).click();
     assert.equal(await page.evaluate(() => localStorage.getItem("tongqi.web.theme.v1")), "system");
 
-    // 3c. Verify Cmd/Ctrl+K Command Palette opens, filters, navigates, and closes on Escape
+    // 3c. Verify Cmd/Ctrl+K Command Palette opens, supports legacy keyword ("冲突雷达"), navigates, and closes on Escape
     await page.keyboard.press("Control+k");
-    const cmdDialog = page.getByRole("dialog", { name: "命令面板" });
+    const cmdDialog = page.getByRole("dialog", { name: "快速跳转与操作" });
     await cmdDialog.waitFor({ timeout: 5_000 });
     await cmdDialog.getByRole("combobox").fill("冲突雷达");
     await page.keyboard.press("Enter");
@@ -172,16 +172,16 @@ async function run() {
     await page.keyboard.press("Escape");
     await cmdDialog.waitFor({ state: "detached", timeout: 5_000 });
 
-    // 3d. Verify User Menu dropdown reveals 退出 and closes on Escape
-    await page.getByRole("button", { name: /用户菜单/ }).click();
-    await page.getByRole("button", { name: "退出", exact: true }).waitFor({ timeout: 5_000 });
+    // 3d. Verify User Menu dropdown reveals 退出登录 and closes on Escape
+    await page.getByTestId("user-menu-trigger").click();
+    await page.getByTestId("user-menu-signout").waitFor({ timeout: 5_000 });
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "退出", exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+    await page.getByTestId("user-menu-signout").waitFor({ state: "detached", timeout: 5_000 });
 
     const nav = page.getByRole("navigation", { name: "看板导航" });
 
-    // Check Conflicts Radar renders fixture warn conflict
-    await nav.getByRole("button", { name: /冲突雷达/ }).click();
+    // Check Conflicts view renders fixture warn conflict
+    await page.getByTestId("nav-conflicts").click();
     await page.getByText("lib/list.ts").first().waitFor({ timeout: 10_000 });
 
     // 4. Create a clean new project, add repo, add member, issue & dismiss one-time Agent token
@@ -196,70 +196,74 @@ async function run() {
     await mock("set_member",{projectId,username:"e2e_member",role:"developer",requestId:crypto.randomUUID()},owner.token);
     await page.reload();
     await page.getByLabel("切换当前项目").selectOption(projectId);
-    await nav.getByRole("button", { name: /项目与凭据/ }).click();
+    await page.getByTestId("nav-admin").click();
     await page.getByText("e2e_member").first().waitFor({ timeout: 10_000 });
 
-    await page.getByPlaceholder("例如 workstation-1").fill("mac-studio");
-    await page.getByPlaceholder("例如 Codex / ClaudeCode / OpenCode").fill("Codex");
-    await page.getByRole("button", { name: "签发新的 Agent 凭据" }).click();
+    await page.getByTestId("admin-tab-agents").click();
+    await page.getByTestId("agent-device-input").fill("mac-studio");
+    await page.getByTestId("agent-harness-input").fill("Codex");
+    await page.getByTestId("issue-agent-btn").click();
     const tokenEl = page.getByTestId("issued-agent-token");
     await tokenEl.waitFor({ timeout: 10_000 });
     const issuedTokenValue = (await tokenEl.textContent())?.trim() || "";
     assert.ok(issuedTokenValue.length >= 32, "Issued agent token should be >= 32 chars");
 
-    await page.getByRole("button", { name: "我已妥善保存，立即隐藏" }).click();
+    await page.getByTestId("dismiss-agent-token-btn").click();
     await tokenEl.waitFor({ state: "detached", timeout: 5_000 });
 
-    // 5. Open panel session for this project
-    await nav.getByRole("button", { name: /设备与会话/ }).click();
-    await page.getByRole("button", { name: "开启本项目 Web 协作会话" }).click();
-    await page.getByText("面板会话在线").waitFor({ timeout: 10_000 });
-    await page.getByTestId("sync-status-badge").filter({ hasText: "实时同步" }).waitFor({ timeout: 10_000 });
+    // 5. Open panel session for this project (verify no "发送心跳" button when online)
+    await page.getByTestId("nav-sessions").click();
+    await page.getByTestId("open-session-btn").click();
+    await page.getByTestId("panel-session-status").filter({ hasText: "协作中" }).waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByRole("button", { name: "发送心跳" }).count(), 0);
+    await page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor({ timeout: 10_000 });
 
     // 6. Start task, precheck conflicts, update actual scope with drift, post decision, finish & record merge
-    await nav.getByRole("button", { name: /任务与范围/ }).click();
-    await page.getByRole("button", { name: "新建并认领任务" }).click();
-    await page.getByPlaceholder("例如 分页接口与游标契约").fill("支付网关接口");
-    await page.getByPlaceholder("例如 src/api/list.ts").fill("src/gateway.ts");
+    await page.getByTestId("nav-tasks").click();
+    await page.getByTestId("new-task-btn").click();
+    await page.getByTestId("new-task-title").fill("支付网关接口");
+    await page.getByTestId("new-task-scope-path").fill("src/gateway.ts");
+    await page.getByTestId("new-task-advanced").locator("summary").click();
     await page.getByPlaceholder("feature/pages").fill("feat/gateway");
     await page.getByPlaceholder("abc1234").fill("abc1234");
     await page.getByPlaceholder("42").fill("18");
     await page.getByRole("button", { name: "创建并认领" }).click();
     await page.getByRole("heading", { name: "支付网关接口" }).waitFor({ timeout: 10_000 });
 
-    // Independent status badges visible
-    const statusStrip = page.getByLabel("任务独立状态");
-    await statusStrip.getByText("检查未知 (unknown)").waitFor({ timeout: 5_000 });
-    await statusStrip.getByText("未合入 (open)").waitFor({ timeout: 5_000 });
+    // Independent status pills visible (plain language without English parens)
+    await page.getByTestId("task-status-strip").waitFor({ timeout: 5_000 });
+    await page.getByTestId("task-status-checks").filter({ hasText: "无检查" }).waitFor({ timeout: 5_000 });
+    await page.getByTestId("task-status-merge").filter({ hasText: "未合并" }).waitFor({ timeout: 5_000 });
 
     // Switch to actual scope, add unplanned file, precheck, save -> verify drift badge
-    await page.getByLabel("选择编辑计划范围还是实际范围").selectOption("actual");
-    await page.getByPlaceholder("例如 lib/list.ts 或 api/pages").fill("src/gateway-extra.ts");
-    await page.getByRole("button", { name: "加入待提交列表" }).click();
-    await page.getByRole("button", { name: "预检冲突（无副作用）" }).click();
-    await page.getByText("预检完成：拟提交范围与其他任务无冲突。").waitFor({ timeout: 5_000 });
-    await page.getByRole("button", { name: /保存 实际范围/ }).click();
+    await page.getByTestId("scope-source-select").selectOption("actual");
+    await page.getByTestId("scope-path-input").fill("src/gateway-extra.ts");
+    await page.getByTestId("add-scope-btn").click();
+    await page.getByTestId("precheck-conflicts-btn").click();
+    await page.getByText("检查完成：这些改动目前与其他任务没有冲突。").waitFor({ timeout: 5_000 });
+    await page.getByTestId("save-scopes-btn").click();
     await page.getByText("超出计划").waitFor({ timeout: 5_000 });
 
-    // Post decision in Messages & Decisions (and verify untrusted-text disclaimer)
-    await nav.getByRole("button", { name: /沟通与决策/ }).click();
-    await page.getByText("非可信协作记录声明").waitFor({ timeout: 5_000 });
-    await page.getByLabel("记录类型").selectOption("decision");
-    await page.getByPlaceholder(/游标缺失时统一读取第一页/).fill("网关错误码统一按 v1 Failure 返回");
-    await page.getByRole("button", { name: "提交协作记录" }).click();
+    // Post decision in Messages & Decisions (verify single calm safety note, no repeated card warning)
+    await page.getByTestId("nav-messages").click();
+    await page.getByTestId("messages-safety-note").waitFor({ timeout: 5_000 });
+    await page.getByTestId("message-kind-select").selectOption("decision");
+    await page.getByTestId("message-text-input").fill("网关错误码统一按 v1 Failure 返回");
+    await page.getByTestId("send-message-btn").click();
     await page.getByText("网关错误码统一按 v1 Failure 返回").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("非可信文本记录").count(), 0);
 
     // Finish task & record merge
-    await nav.getByRole("button", { name: /任务与范围/ }).click();
-    await page.getByRole("tab", { name: "交接与完成" }).click();
+    await page.getByTestId("nav-tasks").click();
+    await page.getByTestId("task-tab-handoff").click();
     await page.getByRole("textbox", { name: /改动总结/ }).fill("完成网关路由与契约验证");
-    await page.getByPlaceholder("贴真实命令与结论").fill("npm test 通过");
-    await page.getByPlaceholder("说明合并顺序、风险或回滚要点").fill("无前置依赖，可直接合入");
-    await page.getByRole("button", { name: "提交完成结果并释放租约" }).click();
-    await statusStrip.getByText("开发完成 (finished)").waitFor({ timeout: 5_000 });
+    await page.getByPlaceholder("例如：测试已通过").fill("npm test 通过");
+    await page.getByPlaceholder("例如：无前置依赖，可直接合并").fill("无前置依赖，可直接合入");
+    await page.getByTestId("finish-task-btn").click();
+    await page.getByTestId("task-status-progress").filter({ hasText: "开发完成" }).waitFor({ timeout: 5_000 });
 
-    await page.getByRole("button", { name: "记录已合入" }).click();
-    await statusStrip.getByText("已合入 (merged)").waitFor({ timeout: 5_000 });
+    await page.getByTestId("record-merge-btn").click();
+    await page.getByTestId("task-status-merge").filter({ hasText: "已合并" }).waitFor({ timeout: 5_000 });
 
     // 7. Real-time WS push from another member's session + disconnect recovery
     const projectsRes = await fetch(`${mockOrigin}/v1/list_projects`, {
@@ -305,19 +309,31 @@ async function run() {
     // Simulate WS disconnect and verify automatic reconnect back to ws_live
     hub._testing.dropAllWebSockets(1012);
     await page.waitForTimeout(400);
-    await page.getByTestId("sync-status-badge").filter({ hasText: "实时同步" }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor({ timeout: 10_000 });
 
-    // 8. Mobile readability check (375x812)
+    // 8. Mobile readability check (375x812) + Tasks mobile back button + light/dark themes
     await page.setViewportSize({ width: 375, height: 812 });
     await page.waitForTimeout(200);
-    const overflow = await page.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth
-    }));
-    assert.ok(
-      overflow.scrollWidth <= overflow.innerWidth + 2,
-      `Mobile horizontal overflow detected: scrollWidth=${overflow.scrollWidth} > innerWidth=${overflow.innerWidth}`
-    );
+    for (const themeName of ["light", "dark"]) {
+      await themeGroup.getByRole("radio", { name: themeName === "light" ? /浅色模式/ : /深色模式/ }).click();
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, themeName);
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        overflow.scrollWidth <= overflow.innerWidth + 2,
+        `Mobile horizontal overflow (${themeName}): scrollWidth=${overflow.scrollWidth} > innerWidth=${overflow.innerWidth}`
+      );
+    }
+    await themeGroup.getByRole("radio", { name: /自动/ }).click();
+
+    // Verify mobile back button toggles detail -> list view
+    await page.getByTestId("mobile-back-to-tasks").click();
+    await page.getByRole("list", { name: "项目任务列表" }).waitFor({ timeout: 5_000 });
+
+    // Verify unused nav variable isn't broken by referencing it
+    assert.ok(await nav.isVisible());
 
     // 9. Verify zero uncaught errors and zero credential leakage anywhere
     assert.equal(pageErrors.length, 0, `Uncaught page errors: ${pageErrors.join("; ")}`);

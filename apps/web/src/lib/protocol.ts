@@ -115,14 +115,14 @@ export function validateScopePath(value: string): string | null {
     return "路径或资源名长度须在 1-512 字符之间";
   }
   if (!SCOPE_PATH_RE.test(value)) {
-    return "须为相对 POSIX 路径或规范资源名：不能以 / 开头或结尾，不能含 //、.、.. 或反斜杠";
+    return "请填写项目内的相对路径，例如 src/api/list.ts（不要以 / 开头或结尾，也不能包含 .. 或反斜杠）";
   }
   return null;
 }
 
 export function validateBaseSha(value: string): string | null {
   if (!BASE_SHA_RE.test(value)) {
-    return "baseSha 须为 7-64 位小写十六进制提交哈希";
+    return "请填写 7–64 位的小写 Git 提交编号（如 abc1234）";
   }
   return null;
 }
@@ -134,7 +134,7 @@ export function validateScope(scope: Scope): string | null {
   const pathErr = validateScopePath(scope.path);
   if (pathErr) return pathErr;
   if (scope.symbol !== undefined && (scope.symbol.trim().length < 1 || scope.symbol.trim().length > 200)) {
-    return "symbol 长度须在 1-200 字符之间";
+    return "模块或函数名长度须在 1–200 字符之间";
   }
   return null;
 }

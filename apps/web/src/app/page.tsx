@@ -52,11 +52,11 @@ export default function HomePage() {
         setAuthNotice(reason);
       }}
       onSignOut={async () => {
-        let notice = "已退出登录，当前登录及其面板会话已注销。";
+        let notice = "已退出登录。";
         try {
           await callV1("logout", {}, { token: auth.token, signal: AbortSignal.timeout(5000) });
         } catch {
-          notice = "本地凭据已清除，未能确认服务器已注销此次登录。";
+          notice = "已退出当前浏览器（暂未确认服务端状态）。";
         }
         clearAllCredentials();
         setAuth(null);

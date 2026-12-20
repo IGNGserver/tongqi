@@ -2,9 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Badge,
   Button,
-  Caption1,
   MessageBar,
   MessageBarBody,
   MessageBarTitle,
@@ -12,18 +10,18 @@ import {
   Tooltip
 } from "@fluentui/react-components";
 import {
-  ArrowSync16Regular,
   Board20Regular,
   BranchFork20Regular,
   Chat20Regular,
   ChevronDown16Regular,
-  DocumentText20Regular,
   Grid20Regular,
+  Key20Regular,
   Laptop20Regular,
   PlugConnected20Regular,
   Search16Regular,
   Settings20Regular,
   SignOut20Regular,
+  TaskListSquareLtr20Regular,
   Warning20Regular
 } from "@fluentui/react-icons";
 import {
@@ -89,12 +87,12 @@ const INITIAL_SYNC: SyncStatus = {
 
 const NAV_LABELS: Record<NavSection, string> = {
   overview: "总览",
-  tasks: "任务与范围",
-  conflicts: "冲突雷达",
-  dependencies: "依赖与契约",
-  sessions: "设备与会话",
-  messages: "沟通与决策",
-  admin: "项目与凭据"
+  tasks: "任务",
+  conflicts: "改动冲突",
+  dependencies: "依赖与约定",
+  sessions: "在线设备",
+  messages: "消息与结论",
+  admin: "项目设置"
 };
 
 export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShellProps) {
@@ -121,6 +119,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   const [issuedAgentSecret, setIssuedAgentSecret] = useState<OneTimeIssuedAgent | null>(null);
 
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdAutoCli, setCmdAutoCli] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [shortcutLabel, setShortcutLabel] = useState("Ctrl K");
 
@@ -161,6 +160,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setUserMenuOpen(false);
+        setCmdAutoCli(false);
         setCmdOpen((prev) => !prev);
       }
     };
@@ -217,15 +217,15 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           if (contextHint === "session" && activeProjectIdRef.current) {
             clearPanelSession(activeProjectIdRef.current);
             setPanelSessions(loadAllPanelSessions());
-            setBannerError("当前项目的 Web 面板会话凭据已失效，请重新开启会话。");
+            setBannerError("网页协作连接已失效，请重新点击“开启协作”。");
             return;
           }
-          onAuthExpired("服务器返回 401 UNAUTHENTICATED，已自动丢弃本地凭据，请重新登录。");
+          onAuthExpired("登录已过期，请重新登录。");
           return;
         }
         if (err.code === "STALE_SESSION") {
           setStaleRecoveryNotice(
-            "当前面板会话已超时离线（409 STALE_SESSION）。请先点击“离线恢复”执行 heartbeat 并刷新快照核实任务归属，过期预约不会自动夺回。"
+            "你已离线一段时间，当前任务可能需要重新认领。请先点击“恢复连接”确认最新状态。"
           );
           setNav("sessions");
         }
@@ -288,7 +288,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           // Fallback cleanly if panel session token expired while user token is still valid
           clearPanelSession(projectId);
           setPanelSessions(loadAllPanelSessions());
-          setStaleRecoveryNotice("本地保存的面板会话凭据已失效并已清除，已切换回用户只读视图。");
+          setStaleRecoveryNotice("网页协作连接已过期，目前为只读模式，重新点击“开启协作”即可恢复。");
           return fetchContext(projectId, auth.token, silent);
         }
         handleApiError(err, tokenToUse === auth.token ? "user" : "session");
@@ -354,13 +354,13 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
             if (tokenForProject !== auth.token) {
               clearPanelSession(projectId);
               setPanelSessions(loadAllPanelSessions());
-              setBannerError("面板会话实时流鉴权失效（4401），已清除会话凭据。");
+              setBannerError("协作连接已失效，请重新开启协作。");
             } else {
-              onAuthExpired("实时连接收到 4401 鉴权失效，已丢弃凭据，请重新登录。");
+              onAuthExpired("登录已过期，请重新登录。");
             }
           } else {
             setContext(null);
-            setBannerError("你已失去该项目的访问权限（4403），已停止实时同步。");
+            setBannerError("你已无权访问此项目，已停止更新。");
             void loadProjects();
           }
         }
@@ -420,7 +420,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           if (err instanceof TongqiApiError && err.code === "UNAUTHENTICATED") {
             clearPanelSession(projectId);
             setPanelSessions(loadAllPanelSessions());
-            setStaleRecoveryNotice("面板会话心跳收到 401，已清除失效会话凭据。");
+            setStaleRecoveryNotice("协作连接已失效，请重新开启协作。");
           }
         });
     }, HEARTBEAT_INTERVAL_MS);
@@ -442,7 +442,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     if (!selectedProjectId) return null;
     const token = tokenKind === "user" ? auth.token : currentPanelSession?.token;
     if (!token) {
-      setBannerError("请先在“设备与会话”开启当前项目的 Web 面板会话。");
+      setBannerError("请先点击右上角“开启协作”，再进行修改。");
       return null;
     }
 
@@ -485,7 +485,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       );
       if (activeProjectIdRef.current !== selectedProjectId) return false;
       setIssuedAgentSecret(res);
-      setBannerInfo(`已为 ${device}/${harness} 签发一次性 Agent 凭据`);
+      setBannerInfo(`已为 ${device} / ${harness} 生成一次性连接密钥`);
       await fetchContext(selectedProjectId, readToken, true);
       return true;
     } catch (err) {
@@ -504,7 +504,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       "user",
       (requestId, token) =>
         callV1("revoke_agent", { projectId: selectedProjectId, requestId, agentId }, { token }),
-      "已撤销该 Agent 凭据"
+      "已停用该 AI 工具连接"
     );
   }
 
@@ -529,7 +529,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       savePanelSession(stored);
       setPanelSessions(loadAllPanelSessions());
       setStaleRecoveryNotice(null);
-      setBannerInfo(`已开启 Web 面板会话（${device} / ${harness}），每 30 秒自动心跳`);
+      setBannerInfo(`已开启协作（${device} / ${harness}），系统会自动保持在线。`);
     } catch (err) {
       handleApiError(err, "user");
     } finally {
@@ -543,7 +543,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     setBannerError(null);
     try {
       await callV1("heartbeat", { projectId: selectedProjectId }, { token: currentPanelSession.token });
-      setBannerInfo("心跳已更新");
+      setBannerInfo("连接状态已刷新");
       await fetchContext(selectedProjectId, currentPanelSession.token, true);
     } catch (err) {
       handleApiError(err, "session");
@@ -562,7 +562,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       await fetchContext(selectedProjectId, currentPanelSession.token, false);
       await realtimeRef.current?.reconnectNow();
       setStaleRecoveryNotice(null);
-      setBannerInfo("已完成离线恢复（heartbeat → get_context）。请核实任务归属，过期预约不会自动夺回。");
+      setBannerInfo("连接已恢复，请确认自己负责的任务是否还在名下。");
     } catch (err) {
       handleApiError(err, "session");
     } finally {
@@ -575,7 +575,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     clearPanelSession(selectedProjectId);
     setPanelSessions(loadAllPanelSessions());
     setStaleRecoveryNotice(null);
-    setBannerInfo("已清除本标签页的面板会话凭据，切换为只读用户视角。");
+    setBannerInfo("已退出本机协作，当前为只读模式。");
   }
 
   // ---- Task, Scope, Dependency, Contract, Message Actions ----
@@ -591,7 +591,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       "session",
       (requestId, token) =>
         callV1("start_task", { projectId: selectedProjectId, requestId, ...payload }, { token }),
-      `已创建并认领任务“${payload.title}”`
+      `已创建任务“${payload.title}”`
     );
     return res?.task.taskId ?? null;
   }
@@ -630,7 +630,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           },
           { token }
         ),
-      toSessionId ? "已将任务交接给目标会话" : "已留下交接说明并释放任务预约"
+      toSessionId ? "已将任务交接给对方" : "已留下说明并释放任务"
     );
     return res !== null;
   }
@@ -659,7 +659,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           },
           { token }
         ),
-      "已更新任务进度与分支绑定"
+      "已更新任务进度"
     );
     return res !== null;
   }
@@ -680,7 +680,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           { projectId: selectedProjectId, requestId, taskId, source, scopes },
           { token }
         ),
-      `已更新任务${source === "planned" ? "计划" : "实际"}范围`
+      `已更新${source === "planned" ? "计划" : "实际"}改动范围`
     );
     return res !== null;
   }
@@ -716,7 +716,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           { projectId: selectedProjectId, requestId, taskId, dependsOn },
           { token }
         ),
-      "已更新前置依赖"
+      "已更新合并前置"
     );
     return res !== null;
   }
@@ -738,7 +738,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       "session",
       (requestId, token) =>
         callV1("put_contract", { projectId: selectedProjectId, requestId, ...payload }, { token }),
-      `已保存共享契约 ${payload.key}`
+      `已保存接口约定 ${payload.key}`
     );
     return res !== null;
   }
@@ -769,7 +769,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           },
           { token }
         ),
-      payload.kind === "decision" ? "已记录协作决策" : "已发布协作记录"
+      payload.kind === "decision" ? "已记录结论" : "已发送消息"
     );
     return res !== null;
   }
@@ -785,7 +785,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       "session",
       (requestId, token) =>
         callV1("finish_task", { projectId: selectedProjectId, requestId, taskId, ...result }, { token }),
-      "已标记任务开发完成并释放租约"
+      "已标记开发完成"
     );
     return res !== null;
   }
@@ -798,7 +798,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       "user",
       (requestId, token) =>
         callV1("record_merge", { projectId: selectedProjectId, requestId, taskId }, { token }),
-      "已记录该任务合入事实"
+      "已标记为已合并"
     );
   }
 
@@ -815,32 +815,40 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     currentPanelSession && (!currentPanelRecord || isSessionOnlineAt(currentPanelRecord, nowMs))
   );
 
-  const syncBadgeColor =
+  const syncPillClass =
     syncStatus.state === "ws_live"
-      ? "success"
+      ? "tq-pill tq-pill-success tq-sync-pill-btn"
       : syncStatus.state === "connecting" || syncStatus.state === "reconnecting" || syncStatus.state === "polling_fallback"
-        ? "warning"
+        ? "tq-pill tq-pill-warning tq-sync-pill-btn"
         : syncStatus.state === "auth_lost" || syncStatus.state === "forbidden"
-          ? "danger"
-          : "subtle";
+          ? "tq-pill tq-pill-danger tq-sync-pill-btn"
+          : "tq-pill tq-pill-neutral tq-sync-pill-btn";
 
   const syncBadgeText =
     syncStatus.state === "ws_live"
-      ? `实时同步 #${syncStatus.cursor}`
+      ? "已同步"
       : syncStatus.state === "polling_fallback"
-        ? `轮询降级 #${syncStatus.cursor}`
+        ? "自动刷新中"
         : syncStatus.state === "reconnecting"
-          ? `掉线重连中 (${syncStatus.attempt})`
+          ? "重新连接中…"
           : syncStatus.state === "connecting"
-            ? "连接实时流…"
+            ? "连接中…"
             : syncStatus.state === "auth_lost"
-              ? "凭据失效"
+              ? "连接已失效"
               : syncStatus.state === "forbidden"
                 ? "无访问权限"
                 : "未同步";
 
+  const showOnboardingOnly = !loadingProjects && projects.length === 0;
   const pendingReplyCount = context?.messages.filter((m) => m.needsReply).length ?? 0;
-  const activeNavLabel = projects.length === 0 && !loadingProjects ? "接入引导" : NAV_LABELS[nav];
+  const activeTaskCount = context ? context.tasks.filter((t) => t.progress !== "finished").length : 0;
+  const waitingDepsCount = context
+    ? context.tasks.filter((t) => t.merge === "waiting").length + context.contracts.length
+    : 0;
+  const onlineSessionCount = context
+    ? context.sessions.filter((s) => isSessionOnlineAt(s, nowMs)).length
+    : 0;
+  const activeNavLabel = showOnboardingOnly ? "接入第一个项目" : NAV_LABELS[nav];
   const userInitial = (auth.username.trim()[0] ?? "U").toUpperCase();
 
   const workspaceNavItems: Array<{
@@ -853,34 +861,35 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     { id: "overview", label: "总览", icon: <Board20Regular /> },
     {
       id: "tasks",
-      label: "任务与范围",
-      icon: <BranchFork20Regular />,
-      badge: context ? context.tasks.length : undefined
+      label: "任务",
+      icon: <TaskListSquareLtr20Regular />,
+      badge: activeTaskCount > 0 ? activeTaskCount : undefined
     },
     {
       id: "conflicts",
-      label: "冲突雷达",
+      label: "改动冲突",
       icon: <Warning20Regular />,
-      badge: context ? context.conflicts.length : undefined,
-      badgeTone: context && context.conflicts.length > 0 ? "tq-pill-warning" : "tq-pill-neutral"
+      badge: context && context.conflicts.length > 0 ? context.conflicts.length : undefined,
+      badgeTone: "tq-pill-warning"
     },
     {
       id: "dependencies",
-      label: "依赖与契约",
-      icon: <DocumentText20Regular />,
-      badge: context ? context.contracts.length : undefined
+      label: "依赖与约定",
+      icon: <BranchFork20Regular />,
+      badge: waitingDepsCount > 0 ? waitingDepsCount : undefined
     },
     {
       id: "sessions",
-      label: "设备与会话",
+      label: "在线设备",
       icon: <Laptop20Regular />,
-      badge: context ? context.sessions.length : undefined
+      badge: onlineSessionCount > 0 ? onlineSessionCount : undefined,
+      badgeTone: "tq-pill-success"
     },
     {
       id: "messages",
-      label: "沟通与决策",
+      label: "消息与结论",
       icon: <Chat20Regular />,
-      badge: pendingReplyCount > 0 ? `待答 ${pendingReplyCount}` : undefined,
+      badge: pendingReplyCount > 0 ? `待回 ${pendingReplyCount}` : undefined,
       badgeTone: "tq-pill-brand"
     }
   ];
@@ -889,7 +898,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     id: NavSection;
     label: string;
     icon: React.ReactNode;
-  }> = [{ id: "admin", label: "项目与凭据", icon: <Settings20Regular /> }];
+  }> = [{ id: "admin", label: "项目设置", icon: <Settings20Regular /> }];
 
   function renderNavButton(item: {
     id: NavSection;
@@ -903,6 +912,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
         key={item.id}
         type="button"
         className="tq-nav-item"
+        data-testid={`nav-${item.id}`}
         aria-current={nav === item.id ? "page" : undefined}
         onClick={() => setNav(item.id)}
       >
@@ -924,7 +934,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       <header className="tq-topbar">
         <div className="tq-topbar-left">
           <div className="tq-breadcrumb" aria-label="当前位置">
-            <span style={{ fontWeight: 600, color: "var(--tq-text-secondary)", whiteSpace: "nowrap" }}>
+            <span className="tq-secondary" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
               同契
             </span>
             {projects.length > 0 ? (
@@ -958,67 +968,76 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
 
           {health?.mode === "contract-mock" ? (
             <span className="tq-pill tq-pill-warning">
-              模拟契约端点
+              演示数据模式
             </span>
           ) : null}
         </div>
 
         <div className="tq-topbar-right">
-          <button
-            type="button"
-            className="tq-cmd-trigger"
-            aria-label="打开命令面板"
-            onClick={() => {
-              setUserMenuOpen(false);
-              setCmdOpen(true);
-            }}
-          >
-            <span className="tq-cmd-trigger-main">
-              <Search16Regular aria-hidden="true" style={{ flex: "none" }} />
-              <span className="tq-cmd-trigger-label">搜索或跳转…</span>
-            </span>
-            <kbd className="tq-kbd">{shortcutLabel}</kbd>
-          </button>
+          {!showOnboardingOnly ? (
+            <button
+              type="button"
+              className="tq-cmd-trigger"
+              data-testid="cmd-trigger-btn"
+              aria-label="打开快速跳转与操作"
+              onClick={() => {
+                setUserMenuOpen(false);
+                setCmdAutoCli(false);
+                setCmdOpen(true);
+              }}
+            >
+              <span className="tq-cmd-trigger-main">
+                <Search16Regular aria-hidden="true" style={{ flex: "none" }} />
+                <span className="tq-cmd-trigger-label">搜索…</span>
+              </span>
+              <kbd className="tq-kbd">{shortcutLabel}</kbd>
+            </button>
+          ) : null}
 
-          {selectedProjectId ? (
+          {!showOnboardingOnly && selectedProjectId ? (
             <>
-              <Tooltip content={syncStatus.detail} relationship="description">
-                <Badge
-                  appearance="tint"
-                  color={syncBadgeColor}
+              <Tooltip
+                content={`${syncStatus.detail} · 快照 #${syncStatus.cursor}（点击刷新）`}
+                relationship="description"
+              >
+                <button
+                  type="button"
+                  className={syncPillClass}
                   data-testid="sync-status-badge"
-                  className="tq-tabular"
+                  disabled={busy}
+                  aria-label={`${syncBadgeText}，点击刷新`}
+                  onClick={() => {
+                    void realtimeRef.current?.reconnectNow();
+                    if (selectedProjectId) void fetchContext(selectedProjectId, readToken, false);
+                  }}
                 >
-                  {syncBadgeText}
-                </Badge>
+                  {syncStatus.state === "ws_live" ? (
+                    <span className="tq-dot tq-dot-online" aria-hidden="true" />
+                  ) : null}
+                  <span>{syncBadgeText}</span>
+                </button>
               </Tooltip>
 
               <Button
                 size="small"
-                appearance="subtle"
-                icon={<ArrowSync16Regular />}
-                aria-label="立即重连并同步最新状态"
-                disabled={busy}
-                onClick={() => {
-                  void realtimeRef.current?.reconnectNow();
-                  if (selectedProjectId) void fetchContext(selectedProjectId, readToken, false);
-                }}
-              >
-                <span className="tq-mobile-hide-label">同步</span>
-              </Button>
-
-              <Button
-                size="small"
-                appearance={hasActivePanelSession ? "outline" : "primary"}
+                appearance="outline"
+                data-testid="topbar-session-btn"
                 icon={<PlugConnected20Regular />}
                 onClick={() => setNav("sessions")}
               >
-                <span className="tq-mobile-hide-label">
+                <span className="tq-desktop-only-label">
                   {hasActivePanelSession
-                    ? `会话：${currentPanelSession?.device}`
+                    ? `协作中 · ${currentPanelSession?.device}`
                     : currentPanelSession
-                      ? "会话离线 · 需恢复"
-                      : "开启面板会话"}
+                      ? "已离线 · 点击恢复"
+                      : "开启协作"}
+                </span>
+                <span className="tq-mobile-short-label">
+                  {hasActivePanelSession
+                    ? "协作中"
+                    : currentPanelSession
+                      ? "已离线"
+                      : "开启"}
                 </span>
               </Button>
             </>
@@ -1031,6 +1050,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
               ref={userTriggerRef}
               type="button"
               className="tq-user-trigger"
+              data-testid="user-menu-trigger"
               aria-label="用户菜单"
               aria-haspopup="true"
               aria-expanded={userMenuOpen}
@@ -1062,10 +1082,10 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                   <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--tq-text)", wordBreak: "break-all" }}>
                     {auth.username}
                   </span>
-                  <span style={{ fontSize: 12, color: "var(--tq-text-muted)" }}>
+                  <span className="tq-muted" style={{ fontSize: 12 }}>
                     {selectedProjectId && context
                       ? `当前角色：${ROLE_META[context.project.role].label}`
-                      : "已登录同契中枢"}
+                      : "已登录同契"}
                   </span>
                 </div>
 
@@ -1074,19 +1094,36 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                   className="tq-user-menu-item"
                   onClick={() => {
                     setUserMenuOpen(false);
+                    setCmdAutoCli(false);
                     setCmdOpen(true);
                   }}
                 >
                   <span className="tq-user-menu-item-main">
                     <Search16Regular aria-hidden="true" />
-                    <span>打开命令面板</span>
+                    <span>快速搜索</span>
                   </span>
                   <kbd className="tq-kbd">{shortcutLabel}</kbd>
                 </button>
 
                 <button
                   type="button"
+                  className="tq-user-menu-item"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setCmdAutoCli(true);
+                    setCmdOpen(true);
+                  }}
+                >
+                  <span className="tq-user-menu-item-main">
+                    <Key20Regular aria-hidden="true" style={{ width: 16, height: 16 }} />
+                    <span>获取命令行登录码</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   className="tq-user-menu-item tq-user-menu-item-danger"
+                  data-testid="user-menu-signout"
                   onClick={() => {
                     setUserMenuOpen(false);
                     onSignOut();
@@ -1094,7 +1131,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                 >
                   <span className="tq-user-menu-item-main">
                     <SignOut20Regular aria-hidden="true" style={{ width: 16, height: 16 }} />
-                    <span>退出</span>
+                    <span>退出登录</span>
                   </span>
                 </button>
               </div>
@@ -1103,47 +1140,47 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
         </div>
       </header>
 
-      <div className="tq-body">
-        <nav className="tq-nav" aria-label="看板导航">
-          <div className="tq-nav-brand">
-            <span className="tq-brand-mark" aria-hidden="true">
-              <Grid20Regular style={{ width: 17, height: 17 }} />
-            </span>
-            <span className="tq-nav-brand-text">
-              <span className="tq-nav-brand-title">同契 · Tongqi</span>
-              <span className="tq-nav-brand-sub">AI 协作中枢</span>
-            </span>
-          </div>
+      <div className={showOnboardingOnly ? "tq-body tq-body-onboarding" : "tq-body"}>
+        {!showOnboardingOnly ? (
+          <nav className="tq-nav" aria-label="看板导航">
+            <div className="tq-nav-brand">
+              <span className="tq-brand-mark" aria-hidden="true">
+                <Grid20Regular style={{ width: 17, height: 17 }} />
+              </span>
+              <span className="tq-nav-brand-text">
+                <span className="tq-nav-brand-title">同契 · Tongqi</span>
+                <span className="tq-nav-brand-sub">AI 协作看板</span>
+              </span>
+            </div>
 
-          <div className="tq-nav-group">
-            <span className="tq-nav-group-label">工作空间</span>
-            {workspaceNavItems.map(renderNavButton)}
-          </div>
+            <div className="tq-nav-group">
+              <span className="tq-nav-group-label">协作</span>
+              {workspaceNavItems.map(renderNavButton)}
+            </div>
 
-          <div className="tq-nav-group">
-            <span className="tq-nav-group-label">管理与准入</span>
-            {adminNavItems.map(renderNavButton)}
-          </div>
-        </nav>
+            <div className="tq-nav-group">
+              <span className="tq-nav-group-label">设置</span>
+              {adminNavItems.map(renderNavButton)}
+            </div>
+          </nav>
+        ) : null}
 
         <main id="main-content" className="tq-main" tabIndex={-1}>
           <div
             aria-live="polite"
+            className="tq-stack-sm"
             style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
               marginBottom: bannerError || bannerInfo || staleRecoveryNotice ? 16 : 0
             }}
           >
             {staleRecoveryNotice ? (
               <MessageBar intent="warning" role="alert">
                 <MessageBarBody>
-                  <MessageBarTitle>会话离线恢复提醒</MessageBarTitle>
+                  <MessageBarTitle>需要恢复连接</MessageBarTitle>
                   {staleRecoveryNotice}{" "}
                   {currentPanelSession ? (
                     <Button size="small" appearance="primary" onClick={() => void handleRecoverSession()} style={{ marginLeft: 8 }}>
-                      立即执行 heartbeat + 刷新快照
+                      立即恢复连接
                     </Button>
                   ) : null}
                 </MessageBarBody>
@@ -1181,32 +1218,6 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
             <WorkspaceSnapshotSkeleton />
           ) : context ? (
             <>
-              <div className="tq-project-summary">
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-                  <strong style={{ fontSize: 14, color: "var(--tq-text)" }}>{context.project.name}</strong>
-                  <span className="tq-pill tq-pill-brand">
-                    角色：{ROLE_META[context.project.role].label}
-                  </span>
-                  <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-muted)" }}>
-                    已登记仓库 {context.repos.length} · 成员 {context.members.length}
-                  </Caption1>
-                </div>
-                <Caption1 className="tq-tabular" style={{ color: "var(--tq-text-muted)" }}>
-                  快照游标 #{context.cursor}
-                </Caption1>
-              </div>
-
-              {nav === "admin" ? (
-                <div style={{ marginBottom: 16 }}>
-                  <GithubAccount
-                    token={auth.token}
-                    reload={loadProjects}
-                    hasProjects={true}
-                    projectCount={projects.length}
-                  />
-                </div>
-              ) : null}
-
               {nav === "overview" ? (
                 <OverviewPanel
                   context={context}
@@ -1225,6 +1236,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                   hasActivePanelSession={hasActivePanelSession}
                   selectedTaskId={selectedTaskId}
                   onSelectTask={setSelectedTaskId}
+                  onOpenSessions={() => setNav("sessions")}
                   onStartTask={handleStartTask}
                   onClaimTask={handleClaimTask}
                   onHandoffTask={handleHandoffTask}
@@ -1284,6 +1296,8 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                   userToken={auth.token}
                   context={context}
                   currentUserId={auth.userId}
+                  projectCount={projects.length}
+                  reloadProjects={loadProjects}
                   busy={busy}
                   issuedAgentSecret={issuedAgentSecret}
                   onDismissIssuedSecret={() => setIssuedAgentSecret(null)}
@@ -1298,7 +1312,11 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
 
       <CommandPalette
         open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
+        autoIssueCliCode={cmdAutoCli}
+        onClose={() => {
+          setCmdOpen(false);
+          setCmdAutoCli(false);
+        }}
         projects={projects}
         selectedProjectId={selectedProjectId}
         context={context}

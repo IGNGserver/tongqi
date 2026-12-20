@@ -52,13 +52,11 @@ export async function run(local, actor, setOrigin, setProof) {
     );
     phase = "navigation";
     await page.goto(origin);
-    const button = (name) => page.getByRole("button", { name, exact: true });
-    await page
-      .getByRole("navigation", { name: "看板导航" })
-      .getByRole("button", { name: /项目与凭据/ })
-      .click();
+    await page.getByTestId("nav-admin").click();
+    await page.getByTestId("admin-tab-github").click();
+    await page.getByTestId("admin-advanced-integrations").locator("summary").click();
     phase = "start";
-    await button("开始连接 GitHub App").click();
+    await page.getByTestId("github-app-connect-btn").click();
     phase = "authorize";
     const target = new URL(
       await page.getByRole("link", { name: /在 GitHub 授权并连接/ }).getAttribute("href"),
@@ -76,16 +74,16 @@ export async function run(local, actor, setOrigin, setProof) {
     phase = "clear-query";
     if (new URL(callback.url()).search) throw Error("Callback query retained");
     phase = "sync";
-    await button("补同步").click();
+    await page.getByTestId("github-app-sync-btn").click();
     phase = "history";
     await page
-      .getByText(/#17 .*已合入.*检查通过/)
+      .getByText(/#17 .*已合并.*检查通过/)
       .first()
       .waitFor();
     phase = "disconnect";
-    await button("断开本项目连接").click();
+    await page.getByTestId("github-app-disconnect-btn").click();
     phase = "start";
-    await button("开始连接 GitHub App").waitFor();
+    await page.getByTestId("github-app-connect-btn").waitFor();
   } catch {
     console.error("Browser step failed", phase);
     throw Error("UI failed");

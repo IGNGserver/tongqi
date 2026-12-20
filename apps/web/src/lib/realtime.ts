@@ -163,21 +163,21 @@ export class ProjectRealtimeClient {
   private connectWebSocket(): void {
     if (this.stopped) return;
     if (typeof WebSocket === "undefined") {
-      this.startPollingFallback("当前环境不支持 WebSocket，已切换 HTTP 增量轮询");
+      this.startPollingFallback("正在自动刷新，稍后恢复实时连接");
       return;
     }
 
     const url = this.resolveWsUrl();
     this.emitStatus(
       this.attempt === 0 ? "connecting" : "reconnecting",
-      this.attempt === 0 ? "正在连接实时流…" : `正在重连实时流（第 ${this.attempt} 次）…`
+      this.attempt === 0 ? "正在连接…" : "正在重新连接…"
     );
 
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);
     } catch {
-      this.scheduleReconnect("无法建立 WebSocket 连接");
+      this.scheduleReconnect("暂时无法建立实时连接");
       return;
     }
     this.ws = socket;
@@ -212,7 +212,7 @@ export class ProjectRealtimeClient {
         this.stopPollingFallback();
         const wasReconnect = this.attempt > 0;
         this.attempt = 0;
-        this.emitStatus("ws_live", "WebSocket 实时同步已连接");
+        this.emitStatus("ws_live", "已连接实时同步");
         if (wasReconnect) this.opts.onSnapshotNeeded("ws_reconnected");
       } catch {
         // Ignore malformed frame
@@ -230,19 +230,19 @@ export class ProjectRealtimeClient {
       if (ev.code === 4401) {
         this.stopped = true;
         this.clearTimers();
-        this.emitStatus("auth_lost", "凭据已失效（4401），已停止同步");
+        this.emitStatus("auth_lost", "登录或协作连接已失效，已停止更新");
         this.opts.onAuthLost("UNAUTHENTICATED");
         return;
       }
       if (ev.code === 4403) {
         this.stopped = true;
         this.clearTimers();
-        this.emitStatus("forbidden", "已失去该项目访问权限（4403）");
+        this.emitStatus("forbidden", "已无权访问此项目，已停止更新");
         this.opts.onAuthLost("FORBIDDEN");
         return;
       }
 
-      this.scheduleReconnect(`实时连接断开（code ${ev.code || 1006}）`);
+      this.scheduleReconnect("实时连接暂时断开");
     };
   }
 
@@ -284,9 +284,9 @@ export class ProjectRealtimeClient {
     const jitter = Math.floor(Math.random() * 400);
 
     if (this.attempt >= 2) {
-      this.startPollingFallback(`${reason}，已启用 HTTP 增量降级并持续重连`);
+      this.startPollingFallback("正在自动刷新，稍后恢复实时连接");
     } else {
-      this.emitStatus("reconnecting", `${reason}，将在 ${Math.ceil(baseDelay / 1000)} 秒后重连`);
+      this.emitStatus("reconnecting", "正在重新连接…");
     }
 
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -346,12 +346,12 @@ export class ProjectRealtimeClient {
         if (err.code === "UNAUTHENTICATED") {
           this.stopped = true;
           this.clearTimers();
-          this.emitStatus("auth_lost", "凭据已失效（401）");
+          this.emitStatus("auth_lost", "登录或协作连接已失效，已停止更新");
           this.opts.onAuthLost("UNAUTHENTICATED");
         } else if (err.code === "FORBIDDEN") {
           this.stopped = true;
           this.clearTimers();
-          this.emitStatus("forbidden", "无项目访问权限（403）");
+          this.emitStatus("forbidden", "已无权访问此项目，已停止更新");
           this.opts.onAuthLost("FORBIDDEN");
         }
       }

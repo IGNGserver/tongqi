@@ -6,7 +6,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "同契 · Tongqi — 多项目 AI 协作看板",
   description:
-    "自托管多项目 AI 协作中枢面板：查看成员、设备/Harness 会话、分支与 PR、计划与实际改动范围、冲突严重度、依赖与交接记录。"
+    "多项目 AI 协作看板：随时查看团队成员、在线设备、任务进展、改动冲突与协作结论。"
 };
 
 export const viewport: Viewport = {

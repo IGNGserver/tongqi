@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import {
-  Badge,
   Body1,
   Body2,
   Button,
@@ -50,12 +49,16 @@ import {
 import {
   canRecordMerge,
   CHECKS_META,
+  checksPillClass,
   computeScopeDiff,
   CONFLICT_META,
+  conflictPillClass,
   isSessionOnlineAt,
   isTaskLeaseActiveAt,
   MERGE_META,
+  mergePillClass,
   PROGRESS_META,
+  progressPillClass,
   SCOPE_KIND_LABELS
 } from "@/lib/presence";
 
@@ -145,7 +148,6 @@ export function TaskInspector({
   const bindingsSig = JSON.stringify(task.bindings);
   const depsSig = JSON.stringify(task.dependsOn);
 
-  // Sync draft editors only when switching tasks/source or when server data genuinely changes
   useEffect(() => {
     setDraftScopes(scopeSource === "planned" ? task.planned : task.actual);
     setPrecheckResult(null);
@@ -183,7 +185,7 @@ export function TaskInspector({
   const canClaim = Boolean(
     hasActivePanelSession &&
       task.progress !== "finished" &&
-      (!task.sessionId || (!leaseFresh && task.sessionId !== context.sessionId) || (!leaseFresh && task.sessionId === context.sessionId))
+      (!task.sessionId || !leaseFresh)
   );
   const canMerge = canRecordMerge(context.project.role);
   const otherOnlineSessions = context.sessions.filter(
@@ -261,7 +263,7 @@ export function TaskInspector({
     setProgressErr(null);
     const note = progressNote.trim();
     if (!note) {
-      setProgressErr("请填写本次进度说明 (note)");
+      setProgressErr("请填写进展说明");
       return;
     }
     await onReportProgress(task.taskId, progressVal, note, draftBindings);
@@ -275,7 +277,7 @@ export function TaskInspector({
     e.preventDefault();
     setActionErr(null);
     if (!handoffNote.trim()) {
-      setActionErr("请填写交接说明 (note)");
+      setActionErr("请填写交接说明");
       return;
     }
     const ok = await onHandoffTask(
@@ -293,7 +295,7 @@ export function TaskInspector({
     e.preventDefault();
     setActionErr(null);
     if (!finishSummary.trim() || !finishTests.trim() || !finishHandoff.trim()) {
-      setActionErr("完成任务须填齐改动总结、验证结果与交接说明");
+      setActionErr("请填齐改动总结、验证结果与注意事项");
       return;
     }
     const ok = await onFinishTask(task.taskId, {
@@ -309,16 +311,15 @@ export function TaskInspector({
   }
 
   return (
-    <Card className="tq-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
-      <div
-        className="tq-section-head"
-        style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+    <Card className="tq-card tq-stack-lg" style={{ padding: 20 }}>
+      <div className="tq-row-between" style={{ alignItems: "flex-start" }}>
+        <div className="tq-stack-xs">
           {onBackMobile ? (
             <Button
               size="small"
               appearance="subtle"
+              className="tq-mobile-only"
+              data-testid="mobile-back-to-tasks"
               icon={<ArrowLeft20Regular />}
               onClick={onBackMobile}
               style={{ alignSelf: "flex-start", paddingLeft: 0 }}
@@ -327,12 +328,9 @@ export function TaskInspector({
             </Button>
           ) : null}
           <Subtitle2 as="h2">{task.title}</Subtitle2>
-          <Caption1 className="mono tq-tabular" style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-            taskId: {task.taskId}
-          </Caption1>
         </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="tq-row">
           {canClaim ? (
             <Button size="small" appearance="primary" disabled={busy} onClick={() => void onClaimTask(task.taskId)}>
               认领任务
@@ -341,19 +339,20 @@ export function TaskInspector({
           {canMerge && task.merge !== "merged" ? (
             <Button
               size="small"
-              appearance={task.progress === "finished" && task.blockers.length === 0 ? "primary" : "secondary"}
+              appearance={task.progress === "finished" && task.blockers.length === 0 ? "primary" : "outline"}
+              data-testid="record-merge-btn"
               icon={<CheckmarkCircle20Regular />}
               disabled={busy || task.progress !== "finished" || task.blockers.length > 0}
               title={
                 task.progress !== "finished"
-                  ? "须先完成开发 (finished) 后才能记录合入"
+                  ? "请先标记开发完成，再标记已合并"
                   : task.blockers.length > 0
-                    ? "仍有未合入前置依赖 (blockers)"
-                    : "仅记录合入事实，不执行 Git 操作"
+                    ? "还有需要先合并的任务未完成"
+                    : "仅记录已合并状态，不操作 Git"
               }
               onClick={() => void onRecordMerge(task.taskId)}
             >
-              记录已合入
+              标记已合并
             </Button>
           ) : null}
         </div>
@@ -362,58 +361,56 @@ export function TaskInspector({
       {/* Independent Status Strip */}
       <div
         className="tq-inner-surface"
+        data-testid="task-status-strip"
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
           gap: 12,
           padding: 12
         }}
-        aria-label="任务独立状态"
+        aria-label="任务状态"
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>开发进度</Caption1>
+        <div className="tq-stack-xs" style={{ gap: 5 }}>
+          <Caption1 className="tq-muted">进度</Caption1>
           <div>
-            <Badge appearance="tint" color={PROGRESS_META[task.progress].color}>
-              {PROGRESS_META[task.progress].label} ({task.progress})
-            </Badge>
+            <span className={progressPillClass(task.progress)} data-testid="task-status-progress">
+              {PROGRESS_META[task.progress].label}
+            </span>
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>CI / 检查状态</Caption1>
+        <div className="tq-stack-xs" style={{ gap: 5 }}>
+          <Caption1 className="tq-muted">检查状态</Caption1>
           <div>
-            <Badge appearance="tint" color={CHECKS_META[task.checks].color}>
-              {CHECKS_META[task.checks].label} ({task.checks})
-            </Badge>
+            <span className={checksPillClass(task.checks)} data-testid="task-status-checks">
+              {CHECKS_META[task.checks].label}
+            </span>
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>合并状态</Caption1>
+        <div className="tq-stack-xs" style={{ gap: 5 }}>
+          <Caption1 className="tq-muted">合并状态</Caption1>
           <div>
-            <Badge appearance="tint" color={MERGE_META[task.merge].color}>
-              {MERGE_META[task.merge].label} ({task.merge})
-            </Badge>
+            <span className={mergePillClass(task.merge)} data-testid="task-status-merge">
+              {MERGE_META[task.merge].label}
+            </span>
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>租约与持有人</Caption1>
+        <div className="tq-stack-xs" style={{ gap: 5 }}>
+          <Caption1 className="tq-muted">当前负责人</Caption1>
           <div>
             {holderSession ? (
-              <Badge appearance="tint" color={leaseFresh ? "success" : "warning"}>
-                <span className={`tq-dot ${leaseFresh ? "tq-dot-online" : "tq-dot-offline"}`} aria-hidden="true" style={{ marginRight: 4 }} />
-                {holderMember?.username ?? holderSession.userId.slice(0, 8)} · {holderSession.device}/
-                {holderSession.harness} ({leaseFresh ? "租约活跃" : "离线/过期"})
-              </Badge>
+              <span className={`tq-pill ${leaseFresh ? "tq-pill-success" : "tq-pill-warning"}`}>
+                <span className={`tq-dot ${leaseFresh ? "tq-dot-online" : "tq-dot-offline"}`} aria-hidden="true" />
+                {holderMember?.username ?? "成员"} · {leaseFresh ? "在线" : "已离线"}
+              </span>
             ) : (
-              <Badge appearance="tint" color="subtle">
-                未认领 / 已释放
-              </Badge>
+              <span className="tq-pill tq-pill-neutral">未认领</span>
             )}
           </div>
         </div>
       </div>
 
       {task.note ? (
-        <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
+        <Caption1 className="tq-secondary">
           <strong>最新说明：</strong>
           {task.note}
         </Caption1>
@@ -423,15 +420,15 @@ export function TaskInspector({
         <MessageBar intent="success">
           <MessageBarBody>
             <div>
-              <strong>交付总结：</strong>
+              <strong>改动总结：</strong>
               {task.result.summary}
             </div>
             <div>
-              <strong>验证记录：</strong>
+              <strong>验证结果：</strong>
               {task.result.tests}
             </div>
             <div>
-              <strong>交接备注：</strong>
+              <strong>注意事项：</strong>
               {task.result.handoff}
             </div>
           </MessageBarBody>
@@ -441,16 +438,15 @@ export function TaskInspector({
       {taskConflicts.length > 0 ? (
         <MessageBar intent="warning">
           <MessageBarBody>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <div className="tq-row" style={{ gap: 6 }}>
               <Warning20Regular />
-              <strong className="tq-tabular">当前任务存在 {taskConflicts.length} 项范围重叠：</strong>
+              <strong className="tq-tabular">发现 {taskConflicts.length} 处改动重叠：</strong>
               {taskConflicts.map((c, i) => {
                 const peerId = c.taskId === task.taskId ? c.otherTaskId : c.taskId;
                 return (
-                  <Badge key={i} appearance="tint" color={CONFLICT_META[c.level].badgeColor} className="tq-tabular">
-                    {CONFLICT_META[c.level].shortLabel} · {tasksById.get(peerId)?.title ?? peerId.slice(0, 8)} (
-                    {c.scope.path})
-                  </Badge>
+                  <span key={i} className={`${conflictPillClass(c.level)} tq-tabular`}>
+                    {CONFLICT_META[c.level].shortLabel} · {tasksById.get(peerId)?.title ?? "任务"} ({c.scope.path})
+                  </span>
                 );
               })}
             </div>
@@ -464,40 +460,41 @@ export function TaskInspector({
         onTabSelect={(_, d) => setInnerTab(d.value as typeof innerTab)}
         aria-label="任务详情分区"
       >
-        <Tab value="scopes">
+        <Tab value="scopes" data-testid="task-tab-scopes">
           <span className="tq-tabular">
-            计划与实际范围 ({task.planned.length}/{task.actual.length})
+            改动范围 ({task.planned.length}/{task.actual.length})
           </span>
         </Tab>
-        <Tab value="progress">
-          <span className="tq-tabular">分支、PR 与进度 ({task.bindings.length})</span>
+        <Tab value="progress" data-testid="task-tab-progress">
+          <span className="tq-tabular">进度与代码</span>
         </Tab>
-        <Tab value="deps">
+        <Tab value="deps" data-testid="task-tab-deps">
           <span className="tq-tabular">
-            依赖与契约 ({task.dependsOn.length}/{taskContracts.length})
+            依赖与约定 ({task.dependsOn.length}/{taskContracts.length})
           </span>
         </Tab>
-        <Tab value="handoff">交接与完成</Tab>
+        <Tab value="handoff" data-testid="task-tab-handoff">
+          交接与完成
+        </Tab>
       </TabList>
       <Divider />
 
       {innerTab === "scopes" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {/* Planned vs Actual Comparison */}
+        <div className="tq-stack-md">
           <div className="tq-two-col">
             <div className="tq-inner-surface" style={{ padding: 12 }}>
-              <Caption1 className="tq-tabular" style={{ fontWeight: 600, color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-                计划改动范围 (planned · {task.planned.length})
+              <Caption1 className="tq-tabular tq-secondary" style={{ fontWeight: 600 }}>
+                计划改动 ({task.planned.length})
               </Caption1>
               {task.planned.length === 0 ? (
-                <Caption1 style={{ display: "block", marginTop: 8, color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-                  未报备计划范围
+                <Caption1 className="tq-muted" style={{ display: "block", marginTop: 8 }}>
+                  暂未填写计划改动
                 </Caption1>
               ) : (
-                <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 4 }}>
+                <ul className="tq-stack-xs" style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 13 }}>
                   {task.planned.map((s, idx) => (
                     <li key={idx} className="mono tq-tabular">
-                      [{s.kind}] {s.repo}:{s.path}
+                      [{SCOPE_KIND_LABELS[s.kind]}] {s.repo}:{s.path}
                       {s.symbol ? `#${s.symbol}` : ""}
                     </li>
                   ))}
@@ -506,15 +503,15 @@ export function TaskInspector({
             </div>
 
             <div className="tq-inner-surface" style={{ padding: 12 }}>
-              <Caption1 className="tq-tabular" style={{ fontWeight: 600, color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
-                实际触碰范围 (actual · {task.actual.length})
+              <Caption1 className="tq-tabular tq-secondary" style={{ fontWeight: 600 }}>
+                实际改动 ({task.actual.length})
               </Caption1>
               {task.actual.length === 0 ? (
-                <Caption1 style={{ display: "block", marginTop: 8, color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-                  尚无实际范围上报
+                <Caption1 className="tq-muted" style={{ display: "block", marginTop: 8 }}>
+                  暂未记录实际改动
                 </Caption1>
               ) : (
-                <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 4 }}>
+                <ul className="tq-stack-xs" style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 13 }}>
                   {task.actual.map((s, idx) => {
                     const isUnplanned = scopeDiff.unplannedActual.some(
                       (u) =>
@@ -525,17 +522,11 @@ export function TaskInspector({
                     );
                     return (
                       <li key={idx} className="mono tq-tabular">
-                        [{s.kind}] {s.repo}:{s.path}
+                        [{SCOPE_KIND_LABELS[s.kind]}] {s.repo}:{s.path}
                         {s.symbol ? `#${s.symbol}` : ""}{" "}
-                        {isUnplanned ? (
-                          <Badge appearance="tint" color="warning" size="small">
-                            超出计划
-                          </Badge>
-                        ) : (
-                          <Badge appearance="tint" color="success" size="small">
-                            计划内
-                          </Badge>
-                        )}
+                        <span className={`tq-pill ${isUnplanned ? "tq-pill-warning" : "tq-pill-success"}`}>
+                          {isUnplanned ? "超出计划" : "计划内"}
+                        </span>
                       </li>
                     );
                   })}
@@ -546,18 +537,18 @@ export function TaskInspector({
 
           <Divider />
 
-          {/* Scope Editor + Conflict Pre-check */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <div className="tq-row-between">
             <Body2>
-              <strong>编辑与预检范围</strong>（planned 与 actual 分别全量替换）
+              <strong>更新改动范围</strong>
             </Body2>
             <Select
-              aria-label="选择编辑计划范围还是实际范围"
+              aria-label="选择更新计划改动还是实际改动"
+              data-testid="scope-source-select"
               value={scopeSource}
               onChange={(e) => setScopeSource(e.target.value as "planned" | "actual")}
             >
-              <option value="planned">编辑计划范围 (planned)</option>
-              <option value="actual">编辑实际范围 (actual)</option>
+              <option value="planned">计划改动</option>
+              <option value="actual">实际改动</option>
             </Select>
           </div>
 
@@ -571,7 +562,7 @@ export function TaskInspector({
             <Field label="仓库">
               <Select value={newRepo} onChange={(e) => setNewRepo(e.target.value)} disabled={busy}>
                 {context.repos.length === 0 ? (
-                  <option value="">请先在项目设置登记仓库</option>
+                  <option value="">请先在项目设置接入仓库</option>
                 ) : (
                   context.repos.map((r) => (
                     <option key={r} value={r}>
@@ -581,7 +572,7 @@ export function TaskInspector({
                 )}
               </Select>
             </Field>
-            <Field label="类型 (kind)">
+            <Field label="类型">
               <Select value={newKind} onChange={(e) => setNewKind(e.target.value as ScopeKind)} disabled={busy}>
                 {SCOPE_KINDS.map((k) => (
                   <option key={k} value={k}>
@@ -590,86 +581,96 @@ export function TaskInspector({
                 ))}
               </Select>
             </Field>
-            <Field label="相对 POSIX 路径 / 资源名">
+            <Field label="文件或模块位置">
               <Input
+                data-testid="scope-path-input"
                 value={newPath}
                 onChange={(_, d) => setNewPath(d.value)}
-                placeholder="例如 lib/list.ts 或 api/pages"
+                placeholder="例如：lib/list.ts"
                 disabled={busy}
               />
             </Field>
-            <Field label="符号名 (可选)">
+            <Field label="模块或函数名（可选）">
               <Input
                 value={newSymbol}
                 onChange={(_, d) => setNewSymbol(d.value)}
-                placeholder="例如 fetchPage"
+                placeholder="例如：fetchPage"
                 disabled={busy}
               />
             </Field>
           </div>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <Button size="small" appearance="secondary" icon={<Add20Regular />} onClick={handleAddDraftScope} disabled={busy || context.repos.length === 0}>
-              加入待提交列表
+          <div className="tq-row">
+            <Button
+              size="small"
+              appearance="secondary"
+              data-testid="add-scope-btn"
+              icon={<Add20Regular />}
+              onClick={handleAddDraftScope}
+              disabled={busy || context.repos.length === 0}
+            >
+              加入列表
             </Button>
-            <Button size="small" appearance="outline" icon={<Search20Regular />} onClick={() => void handlePrecheck()} disabled={busy}>
-              预检冲突（无副作用）
+            <Button
+              size="small"
+              appearance="outline"
+              data-testid="precheck-conflicts-btn"
+              icon={<Search20Regular />}
+              onClick={() => void handlePrecheck()}
+              disabled={busy}
+            >
+              先检查有没有冲突
             </Button>
             {isHeldByMe ? (
-              <Button size="small" appearance="primary" className="tq-tabular" onClick={() => void handleSaveScopes()} disabled={busy}>
-                保存 {scopeSource === "planned" ? "计划范围" : "实际范围"} ({draftScopes.length})
+              <Button
+                size="small"
+                appearance="primary"
+                data-testid="save-scopes-btn"
+                className="tq-tabular"
+                onClick={() => void handleSaveScopes()}
+                disabled={busy}
+              >
+                保存{scopeSource === "planned" ? "计划改动" : "实际改动"} ({draftScopes.length})
               </Button>
             ) : (
-              <Caption1 style={{ alignSelf: "center", color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-                仅当前活跃持有会话可保存范围（任何成员均可使用“预检冲突”）。
-              </Caption1>
+              <Caption1 className="tq-muted">只有当前负责人可以保存改动（所有人都能先检查冲突）。</Caption1>
             )}
           </div>
 
           {draftScopes.length > 0 ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div className="tq-stack-xs">
               {draftScopes.map((s, idx) => (
-                <div
-                  key={`${s.repo}-${s.kind}-${s.path}-${idx}`}
-                  className="tq-inner-surface"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    padding: "8px 12px"
-                  }}
-                >
+                <div key={`${s.repo}-${s.kind}-${s.path}-${idx}`} className="tq-list-item-card">
                   <span className="mono tq-tabular">
-                    [{s.kind}] {s.repo} :: {s.path}
+                    [{SCOPE_KIND_LABELS[s.kind]}] {s.repo} · {s.path}
                     {s.symbol ? `#${s.symbol}` : ""}
                   </span>
                   <Button
                     size="small"
                     appearance="subtle"
                     icon={<Delete20Regular />}
-                    aria-label={`移除范围 ${s.path}`}
+                    aria-label={`移除 ${s.path}`}
                     onClick={() => setDraftScopes((prev) => prev.filter((_, i) => i !== idx))}
                   />
                 </div>
               ))}
             </div>
           ) : (
-            <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>待提交范围列表为空。</Caption1>
+            <Caption1 className="tq-muted">列表为空。</Caption1>
           )}
 
           {precheckResult !== null ? (
             <MessageBar intent={precheckResult.length === 0 ? "success" : "warning"} role="status">
               <MessageBarBody>
                 {precheckResult.length === 0 ? (
-                  "预检完成：拟提交范围与其他任务无冲突。"
+                  "检查完成：这些改动目前与其他任务没有冲突。"
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <strong className="tq-tabular">预检发现 {precheckResult.length} 项潜在冲突：</strong>
+                  <div className="tq-stack-xs" style={{ gap: 4 }}>
+                    <strong className="tq-tabular">发现 {precheckResult.length} 处可能冲突：</strong>
                     {precheckResult.map((c, idx) => (
                       <div key={idx}>
                         [{CONFLICT_META[c.level].shortLabel}] 与任务{" "}
-                        <strong>{tasksById.get(c.otherTaskId)?.title ?? c.otherTaskId.slice(0, 8)}</strong> 在{" "}
+                        <strong>{tasksById.get(c.otherTaskId)?.title ?? "任务"}</strong> 在{" "}
                         <span className="mono tq-tabular">
                           {c.scope.repo}:{c.scope.path}
                         </span>{" "}
@@ -685,109 +686,17 @@ export function TaskInspector({
       ) : null}
 
       {innerTab === "progress" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-            分支与 PR 绑定独立于合并状态；绑定 PR 编号并不表示代码已经合入目标分支。
-          </Caption1>
+        <div className="tq-stack-md">
           {progressErr ? (
             <MessageBar intent="error" role="alert">
               <MessageBarBody>{progressErr}</MessageBarBody>
             </MessageBar>
           ) : null}
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <Body2 style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Branch20Regular style={{ color: "var(--tq-accent)" }} />
-              <strong className="tq-tabular">已绑定分支与 PR（{draftBindings.length}）</strong>
-            </Body2>
-            {draftBindings.length === 0 ? (
-              <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>暂无分支绑定。</Caption1>
-            ) : (
-              draftBindings.map((b, idx) => (
-                <div
-                  key={`${b.repo}-${b.branch}-${idx}`}
-                  className="tq-inner-surface"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    flexWrap: "wrap",
-                    padding: "10px 12px"
-                  }}
-                >
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <Badge appearance="tint" color="informative" className="mono">
-                      {b.repo}
-                    </Badge>
-                    <span className="mono">
-                      {b.branch} → {b.target}
-                    </span>
-                    <Caption1 className="mono tq-tabular" style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-                      base: {b.baseSha}
-                    </Caption1>
-                    {b.pr ? (
-                      <Badge appearance="tint" color="brand" className="tq-tabular">
-                        PR #{b.pr}（未代表已合入）
-                      </Badge>
-                    ) : (
-                      <Badge appearance="tint" color="subtle">
-                        尚未关联 PR
-                      </Badge>
-                    )}
-                  </div>
-                  {isHeldByMe ? (
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<Delete20Regular />}
-                      aria-label={`移除绑定 ${b.branch}`}
-                      onClick={() => setDraftBindings((prev) => prev.filter((_, i) => i !== idx))}
-                    />
-                  ) : null}
-                </div>
-              ))
-            )}
-          </div>
-
           {isHeldByMe ? (
-            <form onSubmit={handleSaveProgress} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <Divider />
-              <Body2>
-                <strong>添加分支 / PR 绑定</strong>
-              </Body2>
+            <form onSubmit={handleSaveProgress} className="tq-stack-md">
               <div className="tq-form-row">
-                <Field label="仓库">
-                  <Select value={bRepo} onChange={(e) => setBRepo(e.target.value)} disabled={busy}>
-                    {context.repos.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="开发分支 (branch)">
-                  <Input value={bBranch} onChange={(_, d) => setBBranch(d.value)} placeholder="feature/nav" disabled={busy} />
-                </Field>
-                <Field label="目标分支 (target)">
-                  <Input value={bTarget} onChange={(_, d) => setBTarget(d.value)} placeholder="main" disabled={busy} />
-                </Field>
-                <Field label="基线 SHA (baseSha)">
-                  <Input className="tq-tabular" value={bSha} onChange={(_, d) => setBSha(d.value)} placeholder="abc1234" disabled={busy} />
-                </Field>
-                <Field label="PR 编号 (可选)">
-                  <Input className="tq-tabular" value={bPr} onChange={(_, d) => setBPr(d.value)} placeholder="例如 42" disabled={busy} />
-                </Field>
-              </div>
-              <div>
-                <Button size="small" appearance="secondary" icon={<Add20Regular />} onClick={handleAddDraftBinding} disabled={busy || context.repos.length === 0}>
-                  加入绑定列表
-                </Button>
-              </div>
-
-              <Divider />
-              <div className="tq-form-row">
-                <Field label="更新开发进度" required>
+                <Field label="当前进度" required>
                   <Select
                     value={progressVal}
                     onChange={(e) => setProgressVal(e.target.value as EditableProgress)}
@@ -795,46 +704,125 @@ export function TaskInspector({
                   >
                     {EDITABLE_PROGRESS_STATES.map((st) => (
                       <option key={st} value={st}>
-                        {PROGRESS_META[st].label} ({st})
+                        {PROGRESS_META[st].label}
                       </option>
                     ))}
                   </Select>
                 </Field>
-                <Field label="进度说明 (note)" required>
+                <Field label="进展说明" required>
                   <Input
                     value={progressNote}
                     onChange={(_, d) => setProgressNote(d.value)}
-                    placeholder="记录当前进展、阻塞原因或待评审要点"
+                    placeholder="记录当前进展、卡点或需要大家配合的地方"
                     disabled={busy}
                   />
                 </Field>
               </div>
               <div>
                 <Button type="submit" appearance="primary" disabled={busy}>
-                  提交进度与分支绑定
+                  保存进度
                 </Button>
               </div>
             </form>
           ) : (
-            <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-              仅当前活跃持有会话可更新开发进度与分支绑定。
-            </Caption1>
+            <Caption1 className="tq-muted">只有当前负责人可以更新进度和代码关联。</Caption1>
           )}
+
+          <details className="tq-details" open={draftBindings.length > 0}>
+            <summary className="tq-details-summary">
+              关联 Git 分支与 PR（{draftBindings.length}）
+            </summary>
+            <div className="tq-details-body">
+              <Caption1 className="tq-muted">
+                关联 PR 编号只方便大家查看代码，不代表已经合并。
+              </Caption1>
+              {draftBindings.length === 0 ? (
+                <Caption1 className="tq-muted">暂未关联分支。</Caption1>
+              ) : (
+                <div className="tq-stack-xs">
+                  {draftBindings.map((b, idx) => (
+                    <div key={`${b.repo}-${b.branch}-${idx}`} className="tq-list-item-card">
+                      <div className="tq-row">
+                        <span className="tq-pill tq-pill-info mono">{b.repo}</span>
+                        <span className="mono">
+                          <Branch20Regular style={{ width: 13, height: 13, verticalAlign: "-2px", marginRight: 4 }} aria-hidden="true" />
+                          {b.branch} → {b.target}
+                        </span>
+                        <Caption1 className="mono tq-tabular tq-muted">起始 {b.baseSha}</Caption1>
+                        {b.pr ? (
+                          <span className="tq-pill tq-pill-brand tq-tabular">PR #{b.pr}</span>
+                        ) : null}
+                      </div>
+                      {isHeldByMe ? (
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<Delete20Regular />}
+                          aria-label={`移除关联 ${b.branch}`}
+                          onClick={() => setDraftBindings((prev) => prev.filter((_, i) => i !== idx))}
+                        />
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {isHeldByMe ? (
+                <div className="tq-stack-sm" style={{ paddingTop: 6 }}>
+                  <div className="tq-form-row">
+                    <Field label="仓库">
+                      <Select value={bRepo} onChange={(e) => setBRepo(e.target.value)} disabled={busy}>
+                        {context.repos.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="开发分支">
+                      <Input value={bBranch} onChange={(_, d) => setBBranch(d.value)} placeholder="feature/nav" disabled={busy} />
+                    </Field>
+                    <Field label="目标分支">
+                      <Input value={bTarget} onChange={(_, d) => setBTarget(d.value)} placeholder="main" disabled={busy} />
+                    </Field>
+                    <Field label="起始提交编号">
+                      <Input className="tq-tabular" value={bSha} onChange={(_, d) => setBSha(d.value)} placeholder="abc1234" disabled={busy} />
+                    </Field>
+                    <Field label="PR 编号（可选）">
+                      <Input className="tq-tabular" value={bPr} onChange={(_, d) => setBPr(d.value)} placeholder="42" disabled={busy} />
+                    </Field>
+                  </div>
+                  <Caption1 className="tq-muted">加入后点击上方“保存进度”一并保存。</Caption1>
+                  <div>
+                    <Button
+                      size="small"
+                      appearance="outline"
+                      icon={<Add20Regular />}
+                      onClick={handleAddDraftBinding}
+                      disabled={busy || context.repos.length === 0}
+                    >
+                      加入分支列表
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </details>
         </div>
       ) : null}
 
       {innerTab === "deps" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-            前置依赖（dependsOn）中尚未合入的任务会出现在 blockers，仅挡住 record_merge，不挡开发；中枢会拒绝自依赖与依赖环。
+        <div className="tq-stack-md">
+          <Caption1 className="tq-secondary">
+            勾选需要先合并的任务。这只影响合并先后顺序，不影响大家同时开发。
           </Caption1>
 
-          <div className="tq-inner-surface" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="tq-inner-surface tq-stack-xs" style={{ padding: 12, gap: 8 }}>
             <Body2>
-              <strong>选择合并前置任务</strong>
+              <strong>需要先合并的任务</strong>
             </Body2>
             {context.tasks.filter((t) => t.taskId !== task.taskId).length === 0 ? (
-              <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>项目中暂无其他任务可设为前置。</Caption1>
+              <Caption1 className="tq-muted">项目中暂无其他任务。</Caption1>
             ) : (
               context.tasks
                 .filter((t) => t.taskId !== task.taskId)
@@ -862,35 +850,29 @@ export function TaskInspector({
           {isHeldByMe ? (
             <div>
               <Button size="small" appearance="primary" disabled={busy} onClick={() => void handleSaveDeps()}>
-                保存前置依赖（全量替换）
+                保存合并前置
               </Button>
             </div>
           ) : null}
 
           <Divider />
           <Body2>
-            <strong className="tq-tabular">本任务维护的共享契约（{taskContracts.length}）</strong>
+            <strong className="tq-tabular">本任务维护的接口约定（{taskContracts.length}）</strong>
           </Body2>
           {taskContracts.length === 0 ? (
-            <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-              本任务尚未维护共享契约，可前往“依赖与契约”页面登记。
+            <Caption1 className="tq-muted">
+              本任务还没有登记约定，可前往“依赖与约定”页面新增。
             </Caption1>
           ) : (
             taskContracts.map((c) => (
-              <div
-                key={c.key}
-                className="tq-inner-surface"
-                style={{ padding: 12, display: "flex", flexDirection: "column", gap: 4 }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div key={c.key} className="tq-inner-surface tq-stack-xs" style={{ padding: 12, gap: 4 }}>
+                <div className="tq-row">
                   <Body2 className="mono">
                     <strong>{c.key}</strong>
                   </Body2>
-                  <Badge appearance="tint" color="brand" size="small" className="tq-tabular">
-                    v{c.version}
-                  </Badge>
+                  <span className="tq-pill tq-pill-brand tq-tabular">v{c.version}</span>
                 </div>
-                <Caption1 style={{ display: "block", color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
+                <Caption1 className="tq-secondary">
                   {c.before} → {c.after}（兼容：{c.compatibility}）
                 </Caption1>
               </div>
@@ -900,7 +882,7 @@ export function TaskInspector({
       ) : null}
 
       {innerTab === "handoff" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="tq-stack-lg">
           {actionErr ? (
             <MessageBar intent="error" role="alert">
               <MessageBarBody>{actionErr}</MessageBarBody>
@@ -908,75 +890,88 @@ export function TaskInspector({
           ) : null}
 
           {!isHeldByMe ? (
-            <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-              只有当前活跃持有会话可执行交接（handoff_task）或完成任务（finish_task）。
+            <Body1 className="tq-muted">
+              只有当前负责人可以交接或标记开发完成。
             </Body1>
           ) : (
             <>
-              <form
-                onSubmit={handleHandoffSubmit}
-                className="tq-inner-surface"
-                style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}
-              >
+              <form onSubmit={handleHandoffSubmit} className="tq-inner-surface tq-stack-sm" style={{ padding: 14 }}>
                 <Body2>
-                  <strong>交接或释放任务 (handoff_task)</strong>
+                  <strong>交接给别人</strong>
                 </Body2>
-                <Field label="目标在线会话（留空则释放任务供他人认领）">
+                <Field label="接手人（留空则释放任务，让其他人认领）">
                   <Select
                     value={handoffTarget}
                     onChange={(e) => setHandoffTarget(e.target.value)}
                     disabled={busy}
                   >
-                    <option value="">释放预约（不指定接手会话）</option>
+                    <option value="">不指定，先释放任务</option>
                     {otherOnlineSessions.map((s) => {
                       const m = membersById.get(s.userId);
                       return (
                         <option key={s.sessionId} value={s.sessionId}>
-                          {m?.username ?? s.userId.slice(0, 8)} · {s.device}/{s.harness}
+                          {m?.username ?? "成员"} · {s.device} / {s.harness}
                         </option>
                       );
                     })}
                   </Select>
                 </Field>
-                <Field label="交接说明 (note)" required>
+                <Field label="交接说明" required>
                   <Textarea
                     value={handoffNote}
                     onChange={(_, d) => setHandoffNote(d.value)}
                     rows={2}
-                    placeholder="说明当前进度、未完成点与接手注意事项"
+                    placeholder="说明当前进度、还没做完的地方和注意事项"
                     disabled={busy}
                   />
                 </Field>
                 <div>
-                  <Button type="submit" appearance="secondary" icon={<PeopleSwap20Regular />} disabled={busy}>
-                    {handoffTarget ? "交接给目标会话" : "留注并释放任务"}
+                  <Button type="submit" appearance="outline" icon={<PeopleSwap20Regular />} disabled={busy}>
+                    {handoffTarget ? "交接给对方" : "留下说明并释放"}
                   </Button>
                 </div>
               </form>
 
-              <form
-                onSubmit={handleFinishSubmit}
-                className="tq-inner-surface"
-                style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}
-              >
+              <form onSubmit={handleFinishSubmit} className="tq-inner-surface tq-stack-sm" style={{ padding: 14 }}>
                 <Body2>
-                  <strong>标记开发完成 (finish_task)</strong>
+                  <strong>标记开发完成</strong>
                 </Body2>
-                <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
-                  完成后将释放租约并保留依赖关系；后续由所有者/管理员在满足前置依赖后执行 record_merge。
+                <Caption1 className="tq-muted">
+                  完成后会释放任务；等前置任务都合并后，管理者即可标记为已合并。
                 </Caption1>
-                <Field label="改动总结 (summary)" required>
-                  <Textarea value={finishSummary} onChange={(_, d) => setFinishSummary(d.value)} rows={2} disabled={busy} />
+                <Field label="改动总结" required>
+                  <Textarea
+                    value={finishSummary}
+                    onChange={(_, d) => setFinishSummary(d.value)}
+                    rows={2}
+                    disabled={busy}
+                  />
                 </Field>
-                <Field label="实际验证结果 (tests)" required>
-                  <Input value={finishTests} onChange={(_, d) => setFinishTests(d.value)} placeholder="贴真实命令与结论" disabled={busy} />
+                <Field label="验证结果" required>
+                  <Input
+                    value={finishTests}
+                    onChange={(_, d) => setFinishTests(d.value)}
+                    placeholder="例如：测试已通过"
+                    disabled={busy}
+                  />
                 </Field>
-                <Field label="交接/合并注意事项 (handoff)" required>
-                  <Input value={finishHandoff} onChange={(_, d) => setFinishHandoff(d.value)} placeholder="说明合并顺序、风险或回滚要点" disabled={busy} />
+                <Field label="合并注意事项" required>
+                  <Input
+                    value={finishHandoff}
+                    onChange={(_, d) => setFinishHandoff(d.value)}
+                    placeholder="例如：无前置依赖，可直接合并"
+                    disabled={busy}
+                  />
                 </Field>
                 <div>
-                  <Button type="submit" appearance="primary" icon={<CheckmarkCircle20Regular />} disabled={busy}>
-                    提交完成结果并释放租约
+                  <Button
+                    type="submit"
+                    appearance="primary"
+                    data-testid="finish-task-btn"
+                    icon={<CheckmarkCircle20Regular />}
+                    disabled={busy}
+                  >
+                    确认完成
                   </Button>
                 </div>
               </form>
@@ -984,6 +979,21 @@ export function TaskInspector({
           )}
         </div>
       ) : null}
+
+      <details className="tq-details">
+        <summary className="tq-details-summary">技术详情</summary>
+        <div className="tq-details-body">
+          <Caption1 className="mono tq-tabular tq-muted">任务 ID：{task.taskId}</Caption1>
+          <Caption1 className="mono tq-muted">
+            原始状态：{task.progress} / {task.checks} / {task.merge}
+          </Caption1>
+          {holderSession ? (
+            <Caption1 className="mono tq-tabular tq-muted">
+              当前设备：{holderSession.device} / {holderSession.harness}（{holderSession.sessionId}）
+            </Caption1>
+          ) : null}
+        </div>
+      </details>
     </Card>
   );
 }

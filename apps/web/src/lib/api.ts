@@ -35,17 +35,17 @@ const KNOWN_ERROR_CODES = new Set<ErrorCode>([
 ]);
 
 const ERROR_CODE_LABELS: Record<ErrorCode, string> = {
-  INVALID: "请求参数不符合契约校验",
-  UNAUTHENTICATED: "登录态或会话凭据已失效，请重新验证",
-  FORBIDDEN: "当前角色或作用域无权限执行此操作",
-  NOT_FOUND: "在当前项目中未找到目标对象",
-  CONFLICT: "资源版本或幂等请求发生冲突，请刷新后重试",
-  CYCLE: "检测到依赖环（或自依赖），已拒绝保存",
-  DEPENDENCY_PENDING: "存在尚未合入的前置依赖，无法记录合并",
-  EXCLUSIVE_BUSY: "独占资源正被其他活跃会话占用，已阻止写入",
-  NOT_OWNER: "只有当前任务持有会话可以修改该任务",
-  STALE_SESSION: "会话已过期离线，请先执行心跳并刷新快照核实归属",
-  INTERNAL: "中枢服务内部错误"
+  INVALID: "填写的信息格式不对，请检查后重试",
+  UNAUTHENTICATED: "登录已失效，请重新登录",
+  FORBIDDEN: "你暂时没有权限执行这个操作",
+  NOT_FOUND: "在当前项目中没有找到这项内容",
+  CONFLICT: "内容刚刚被其他人改过，请刷新后再试",
+  CYCLE: "不能形成循环依赖（或依赖自己），已取消保存",
+  DEPENDENCY_PENDING: "还有需要先合并的任务未完成，暂时不能标记为已合并",
+  EXCLUSIVE_BUSY: "这一处正在被其他人独占修改，暂时不能保存",
+  NOT_OWNER: "只有当前负责人可以修改这个任务",
+  STALE_SESSION: "你的连接已离线，请先点击“恢复连接”确认任务状态",
+  INTERNAL: "服务暂时出错，请稍后再试"
 };
 
 export function describeErrorCode(code: ErrorCode, serverMessage?: string): string {
@@ -105,7 +105,7 @@ export async function callV1<K extends Operation>(
     });
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") throw err;
-    throw new Error(redactSensitive(err instanceof Error ? err.message : "无法连接到同契中枢"));
+    throw new Error(redactSensitive(err instanceof Error ? err.message : "无法连接到服务，请检查网络"));
   }
 
   const rawText = await response.text();
@@ -133,7 +133,7 @@ export async function callV1<K extends Operation>(
   }
 
   if (parsed === null || typeof parsed !== "object") {
-    throw new TongqiApiError("INTERNAL", response.status, "中枢返回了无效的 JSON 响应");
+    throw new TongqiApiError("INTERNAL", response.status, "服务返回了无法识别的响应");
   }
 
   return parsed as Response<K>;
