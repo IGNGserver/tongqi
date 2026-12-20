@@ -20,3 +20,35 @@ test("MCP operations always take project scope and reject identity overrides", (
       planned:[{repo:"demo/atlas",kind:"file",path}]}).success, false);
   }
 });
+
+import { randomUUID } from "node:crypto";
+import { restInput, restOutput, routes, accessErrors } from "../packages/protocol/access.ts";
+import { failure } from "../packages/protocol/v1.ts";
+import { mcpErrors } from "../packages/mcp/http.ts";
+
+test("REST contracts cover every route and reject identity overrides and excess token fields", () => {
+  assert.deepEqual(Object.keys(routes).sort(),Object.keys(restInput).sort());
+  assert.deepEqual(Object.keys(routes).sort(),Object.keys(restOutput).sort());
+  assert.equal(new Set(Object.values(routes)).size,Object.keys(routes).length);
+  assert.equal(restInput.users.parse({}).limit,50);
+  assert.equal(restInput.repos.safeParse({limit:101}).success,false);
+  const requestId = randomUUID();
+  const projectId = randomUUID();
+  assert.equal(restInput.createToken.safeParse({scope:"repo",label:"test",requestId}).success,false);
+  assert.equal(restInput.createToken.safeParse({scope:"user",label:"test",requestId,projectId}).success,false);
+  assert.equal(restInput.role.safeParse({role:"owner",requestId}).success,false);
+  assert.equal(restInput.bind.safeParse({
+    requestId,repo:"demo/test",repositoryId:42,installationId:3,ownerId:4,
+  }).success,false);
+  const entry = {
+    tokenId:randomUUID(),scope:"user",label:"test",projectId:null,createdAt:new Date().toISOString(),
+    lastUsedAt:null,expiresAt:null,revoked:false,
+  };
+  assert.ok(restOutput.tokens.safeParse({tokens:[entry],nextCursor:null}).success);
+  for (const key of ["token","digest","userId"]) {
+    assert.equal(restOutput.tokens.safeParse({tokens:[{...entry,[key]:randomUUID()}],nextCursor:null}).success,false);
+  }
+  for(const code of accessErrors) assert.ok(failure.safeParse({error:{code,message:code}}).success);
+  assert.deepEqual(Object.values(mcpErrors).map(([code]) => code),
+    [-32001,-32002,-32010,-32020,-32030,-32031,-32032,-32040]);
+});

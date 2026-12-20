@@ -191,8 +191,9 @@ test(
     ]);
     assert.equal(init.result.serverInfo.name, "tongqi");
     assert.ok(list.result.tools.some((x) => x.name === "claim_task"));
-    assert.equal(cross.result.isError, true);
-    assert.equal(decoded(cross).error.code, "FORBIDDEN");
+    assert.equal(cross.result, undefined);
+    assert.equal(cross.error.code, -32030);
+    assert.equal(cross.error.data.code, "MCP_REPO_ACCESS_REVOKED");
     assert.equal(admin.error.code, -32602);
     t.diagnostic("roles, cross-project HTTP/MCP denial and tool allowlist passed");
     const { task: up } = await a.cli(
@@ -218,7 +219,7 @@ test(
     ]);
     const down = decoded(start).task;
     assert.equal(decoded(retry).task.taskId, down.taskId);
-    assert.equal(decoded(overlap).error.code, "CONFLICT");
+    assert.equal(overlap.error.data.code, "CONFLICT");
     assert.equal(decoded(start).conflicts.length, 0);
     assert.equal((await b.cli("session", "status")).taskId, down.taskId);
     const conflict = await b.cli("task", "scope", "--source", "planned", "--scope", "file:" + slug + ":shared.ts");

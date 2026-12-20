@@ -1,6 +1,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { server } from "../apps/server/http.ts";
 import { service } from "../apps/server/service.ts";
 import { directoryEvent, synchronize } from "../apps/server/directory.ts";
 import { transaction } from "../packages/database/db.ts";
@@ -21,12 +23,12 @@ const config = {
   key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
 };
 const device = { device: "test", harness: "lab" };
-const permit = (n: number) => ({ ownerId: n, installationId: n + 100, repoId: n + 200 });
-const repo = (n: number) => ({ id: n + 200, owner: { id: n }, full_name: "account" + n + "/repo" });
+const permit = (n: number) => ({ ownerId: n + 10, installationId: n + 100, repoId: n + 200 });
+const repo = (n: number) => ({ id: n + 200, owner: { id: n + 10 }, full_name: "account" + n + "/repo" });
 const permissions = { metadata: "read" };
 const install = (n: number) => ({
   id: n + 100,
-  account: { id: n },
+  account: { id: n + 10 },
   app_id: 81,
   suspended_at: null,
   permissions,
@@ -40,6 +42,8 @@ function lab(t: TestContext) {
   const reads: string[] = [];
   const state = {
     user: 0,
+    admin: 0,
+    maintain: 0,
     deny: 0,
     partial: 0,
     contradictory: 0,
@@ -110,8 +114,8 @@ function lab(t: TestContext) {
             : [1, 2, 77, 99].map((id) => ({
                 id,
                 permissions: {
-                  admin: true,
-                  maintain: true,
+                  admin: id === state.admin,
+                  maintain: state.maintain === id,
                   push: true,
                   triage: true,
                   pull: true,
@@ -150,10 +154,11 @@ function lab(t: TestContext) {
   };
   const list = async (token: string) => (await call("list_projects", token)).projects;
   const invite = (admin: string, githubId: number, ownerId: number, allow = true) =>
-    call("set_hub_user", admin, { githubId, ownerId, allow });
+    call("set_hub_user", admin, { githubId, ownerId: ownerId + 10, allow });
   const admit = (admin: string, n: number, allow = true) =>
     call("set_hub_repository", admin, { ...permit(n), allow });
   return {
+    app,
     pool,
     clock,
     call,
@@ -174,8 +179,8 @@ function lab(t: TestContext) {
 
 test("OAuth, installation, repository and owner-scoped invitation are independent", async (t) => {
   const { pool, call, login, reads, event, list, invite, admit, sync } = lab(t);
-  await assert.rejects(login(99), { code: "FORBIDDEN" });
-  assert.equal(await transaction(pool, (db) => db.one("SELECT * FROM users")), undefined);
+  assert.deepEqual(await list(await login(99)), []);
+  assert.ok(await transaction(pool, (db) => db.one("SELECT user_id FROM hub_members WHERE role='guest'")));
   const admin = await login(77);
   await admit(admin, 1);
   await admit(admin, 2);
@@ -184,7 +189,7 @@ test("OAuth, installation, repository and owner-scoped invitation are independen
   await invite(admin, 2, 2);
   await sync();
   assert.deepEqual(await list(admin), []);
-  await assert.rejects(login(99), { code: "FORBIDDEN" });
+  assert.deepEqual(await list(await login(99)), []);
   assert.equal(
     reads.some((p) => p.includes("109") || p.includes("/other") || p.startsWith("scoped:9")),
     false,
@@ -243,7 +248,7 @@ test("OAuth, installation, repository and owner-scoped invitation are independen
   await invite(admin, 1, 2, false);
   for (const token of [a, cli.token]) await assert.rejects(list(token), { code: "UNAUTHENTICATED" });
   await assert.rejects(call("redeem_cli_code", "", pending), { code: "UNAUTHENTICATED" });
-  await assert.rejects(login(1), { code: "FORBIDDEN" });
+  assert.deepEqual(await list(await login(1)), []);
   assert.equal((await list(b)).length, 1);
 });
 
@@ -427,7 +432,8 @@ test("independent signed hooks cannot write across owners or after withdrawal", 
     if (previous === undefined) delete process.env.TONGQI_HOOK_KEY;
     else process.env.TONGQI_HOOK_KEY = previous;
   });
-  const { pool, clock, login, list, invite, admit, call } = lab(t);
+  const { pool, clock, login, list, invite, admit, call, state } = lab(t);
+  state.admin = 1;
   const admin = await login(77);
   await invite(admin, 1, 1);
   await admit(admin, 1);
@@ -462,4 +468,74 @@ test("independent signed hooks cannot write across owners or after withdrawal", 
   assert.equal((await deliver(1)).applied, true);
   await admit(admin, 1, false);
   await assert.rejects(deliver(1), { code: "NOT_FOUND" });
+});
+
+test("REST binding verifies the current GitHub owner/admin, preserves roles and survives cutover", async (t) => {
+  const { app, pool, clock, login, list, state, event, sync } = lab(t);
+  const hub = server(pool, clock, app);
+  hub.http.listen(0, "127.0.0.1");
+  await once(hub.http, "listening");
+  t.after(() => hub.close());
+  const address = hub.http.address();
+  assert.ok(address && typeof address === "object");
+  const { port } = address;
+  async function send(path: string, method: string, token: string, body: object, status: number) {
+    const response = await fetch("http://127.0.0.1:" + port + "/v1/" + path, {
+      method,
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ requestId: randomUUID(), ...body }),
+    });
+    assert.equal(response.status, status, path);
+    return response.json();
+  }
+  const owner = await login(77);
+  const guest = await login(99);
+  const bind = (token: string, n: number, status: number, more = {}) =>
+    send(
+      "my/repos",
+      "POST",
+      token,
+      {
+        repo: repo(n).full_name,
+        installationId: install(n).id,
+        repositoryId: repo(n).id,
+        ...more,
+      },
+      status,
+    );
+  await send("onboarding/access-mode", "POST", owner, { mode: "public" }, 200);
+  const user = await login(1);
+  const personal = await login(11);
+  assert.equal((await bind(guest, 1, 403)).error.code, "MODE_REPO_ADD_FORBIDDEN");
+  state.maintain = 1;
+  assert.equal((await bind(user, 1, 403)).error.code, "GITHUB_OWNER_REQUIRED");
+  await bind(personal, 1, 403, { repo: "other/name" });
+  await bind(personal, 1, 403, { repositoryId: 999 });
+  const requestId = randomUUID();
+  const first = await bind(personal, 1, 201, { requestId });
+  assert.equal(first.status, "active");
+  assert.equal(first.policy.minRole, "user");
+  assert.equal((await bind(personal, 1, 201, { requestId })).projectId, first.projectId);
+  assert.equal((await bind(personal, 1, 409)).error.code, "REPO_ALREADY_BOUND");
+  await send("site/access-mode", "PATCH", owner, { mode: "approval" }, 200);
+  state.admin = 1;
+  const second = await bind(user, 2, 201);
+  assert.equal((await list(user)).length, 2);
+  await send("site/access-mode", "PATCH", owner, { mode: "private" }, 200);
+  assert.equal((await bind(user, 3, 403)).error.code, "MODE_REPO_ADD_FORBIDDEN");
+  assert.equal((await list(await login(2))).length, 0);
+  assert.equal((await list(user)).length, 2);
+  assert.ok((await send("site/migration/reconcile", "POST", owner, {}, 202)).equivalent);
+  assert.equal((await send("site/migration/cutover", "POST", owner, {}, 200)).schemaPhase, "new_only");
+  state.admin = 77;
+  await bind(owner, 3, 201);
+  assert.equal((await sync()).complete, true);
+  await event("installation", { action: "suspend", installation: install(2) });
+  assert.ok(!(await list(user)).some((p) => p.projectId === second.projectId));
+  await event("installation", { action: "unsuspend", installation: install(2) });
+  assert.ok((await list(user)).some((p) => p.projectId === second.projectId));
+  assert.equal(
+    await transaction(pool, (db) => db.one("SELECT 1 FROM hub_repositories WHERE repo_id=203")),
+    undefined,
+  );
 });

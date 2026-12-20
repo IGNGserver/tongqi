@@ -1,11 +1,10 @@
-import { approvedMember, trustedIdentity } from "../../packages/database/admissions.ts";
+import { hubMember, lockHub, lockRepo, repoDecision } from "./hub.ts";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import type { DB } from "../../packages/database/db.ts";
 import type { Context, Request, Session } from "../../packages/protocol/v1.ts";
 import { ensure, fail } from "../../packages/coordination/errors.ts";
 import { ttl } from "../../packages/coordination/rules.ts";
 
-import { freshness } from "../../packages/github/directory.ts";
 import { reconcile } from "../../packages/github/sync.ts";
 import { days } from "./lifecycle.ts";
 
@@ -54,13 +53,16 @@ export async function identify(db: DB, token: string, now: number, projectId?: s
   const actor = await db.one<Credential>(
     `SELECT c.user_id userId, c.project_id projectId, c.agent_id agentId, c.session_id sessionId,
       g.parent_digest parent,g.expires FROM credentials c JOIN github_users u ON u.user_id=c.user_id AND u.active=1 LEFT JOIN login_grants g ON g.digest=c.digest
-      WHERE ${trustedIdentity} AND c.digest=? AND (c.agent_id IS NOT NULL OR g.expires>?) FOR SHARE`,
+      WHERE c.digest=? AND (c.agent_id IS NOT NULL OR g.expires>?) FOR SHARE`,
     digest(token),
     now,
   );
   ensure(actor, "UNAUTHENTICATED");
   ensure(!actor.projectId || actor.projectId === projectId, "FORBIDDEN");
-  return actor;
+  const user = await hubMember(db, actor.userId);
+  ensure(user, "UNAUTHENTICATED");
+  ensure(user.enabled, "ACCOUNT_DISABLED");
+  return { ...actor, user };
 }
 
 export async function authorize(
@@ -69,23 +71,12 @@ export async function authorize(
   projectId: string,
   clock: () => number,
 ): Promise<Actor> {
-  // Lock before the first consistent read. A concurrent revocation must be visible here.
-  const project = await db.one<{ name: string; checked_at: number }>(
-    `SELECT p.name,g.checked_at FROM projects p JOIN github_projects g ON g.project_id=p.id
-     WHERE p.id=? AND g.status='active' AND g.checked_at>0 FOR UPDATE`,
-    projectId,
-  );
-  const actor = await identify(db, token, clock(), projectId);
-  const member = await db.one<{ role: Role }>(
-    `SELECT m.role FROM members m JOIN github_projects g ON g.project_id=m.project_id
-     JOIN github_users u ON u.user_id=m.user_id ${approvedMember}
-     WHERE hp.expires>? AND m.project_id=? AND m.user_id=? FOR SHARE`,
-    clock(),
-    projectId,
-    actor.userId,
-  );
-  ensure(project && project.checked_at > clock() - freshness && member, "FORBIDDEN");
-  return { ...actor, projectId, role: member.role, name: project.name, now: clock() };
+  await lockHub(db);
+  await lockRepo(db, projectId);
+  const { user, ...actor } = await identify(db, token, clock(), projectId);
+  const decision = await repoDecision(db, user, projectId, clock());
+  ensure(decision.allowed, "FORBIDDEN");
+  return { ...actor, projectId, role: decision.role, name: decision.name, now: clock() };
 }
 
 export async function syncMember(

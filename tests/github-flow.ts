@@ -264,7 +264,9 @@ export async function githubFlow(pool: Pool) {
   now += freshness;
   await call("get_context", p, user.token, 403);
   await call("heartbeat", p, session.token, 403);
-  assert.equal((await rpc(session.token)).status, 403);
+  const staleRpc = await rpc(session.token);
+  assert.equal(staleRpc.status, 200);
+  assert.equal(staleRpc.data.error.data.code, "MCP_REPO_UNAVAILABLE");
   assert.deepEqual(await list(user.token), []);
   available = true;
   await synchronize(pool, integration, clock);

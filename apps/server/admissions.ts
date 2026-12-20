@@ -2,7 +2,8 @@ import type { DB } from "../../packages/database/db.ts";
 import type { Admission } from "../../packages/github/directory.ts";
 import { ensure } from "../../packages/coordination/errors.ts";
 import type { Call } from "./tasks.ts";
-import { securityLog, syncMember } from "./access.ts";
+import { release, securityLog, syncMember } from "./access.ts";
+import { accessAudit, lockHub, lockRepo } from "./hub.ts";
 
 export type AdmissionCall = Extract<Call, { op: "set_hub_user" | "set_hub_repository" }>;
 
@@ -20,6 +21,7 @@ export async function approved(db: DB, appId: number, githubId?: number) {
 
 // The caller holds the directory lock. Lock projects in the same order as scans.
 export async function removeUser(db: DB, githubId: number, now: number, ownerId?: number) {
+  const legacy = (await lockHub(db)).schemaPhase !== "new_only";
   const user = await db.one<{ user_id: string }>(
     "SELECT user_id FROM github_users WHERE github_id=?",
     githubId,
@@ -36,11 +38,22 @@ export async function removeUser(db: DB, githubId: number, now: number, ownerId?
     ownerId ?? null,
   );
   for (const m of rows) {
-    await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", m.project_id);
-    await syncMember(db, m.project_id, user.user_id, m.role, null, now);
+    await lockRepo(db, m.project_id);
+    // Revoking an invitation cannot rewrite a verified GitHub relationship.
+    if (ownerId) await release(db, m.project_id, user.user_id);
+    else await syncMember(db, m.project_id, user.user_id, m.role, null, now);
   }
   // Authorize locks the project before reading invitations and proofs.
-  if (ownerId) await db.run("DELETE FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId);
+  if (ownerId) {
+    await db.run("DELETE FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId);
+    // Revoke only imported proofs. Explicit per-repo ACLs have their own lifetime.
+    await db.run(
+      `DELETE FROM repo_access_entries WHERE github_id=? AND list_kind='whitelist'
+       AND created_by IS NULL AND project_id IN (SELECT project_id FROM github_projects WHERE account_id=?)`,
+      githubId,
+      ownerId,
+    );
+  }
   if (
     ownerId &&
     (await db.one(
@@ -50,9 +63,16 @@ export async function removeUser(db: DB, githubId: number, now: number, ownerId?
     ))
   )
     return;
-  await db.run("UPDATE github_users SET active=0 WHERE user_id=?", user.user_id);
+  if (!ownerId) {
+    await db.run("UPDATE github_users SET active=0 WHERE user_id=?", user.user_id);
+    await db.run(
+      "UPDATE hub_mcp_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+      now,
+      user.user_id,
+    );
+  }
   await db.run("DELETE FROM credentials WHERE user_id=?", user.user_id);
-  await db.run("DELETE FROM hub_proofs WHERE github_id=?", githubId);
+  if (legacy) await db.run("DELETE FROM hub_proofs WHERE github_id=?", githubId);
 }
 
 export async function retireProject(db: DB, key: string, now: number) {
@@ -61,6 +81,15 @@ export async function retireProject(db: DB, key: string, now: number) {
     key,
   );
   for (const m of members) await syncMember(db, key, m.user_id, m.role, null, now);
+  await db.run("DELETE FROM repo_access_entries WHERE project_id=?", key);
+  await db.run("DELETE FROM repo_access_policies WHERE project_id=?", key);
+  // Logical unbinding retains a tombstone for MCP_REPO_UNAVAILABLE. A physical
+  // project deletion removes these rows via the foreign key.
+  await db.run(
+    "UPDATE hub_mcp_tokens SET revoked_at=?,generation=-1 WHERE project_id=? AND revoked_at IS NULL",
+    now,
+    key,
+  );
   await db.run("DELETE FROM github_hooks WHERE project_id=?", key);
   await db.run("DELETE FROM github_app_states WHERE project_id=?", key);
   await db.run("DELETE FROM github_app_links WHERE project_id=?", key);
@@ -72,15 +101,40 @@ export async function retireProject(db: DB, key: string, now: number) {
 // Called only by an authenticated human hub administrator under the directory lock.
 export async function changeAdmission(db: DB, appId: number, actor: string, c: AdmissionCall, now: number) {
   const { allow, ownerId } = c.body;
+  let before = false;
+  let project: string | null = null;
   if (c.op === "set_hub_user") {
     const { githubId } = c.body;
-    if (allow) {
-      if (!(await db.one("SELECT 1 FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId)))
-        await db.run("INSERT INTO hub_users VALUES (?,?)", githubId, ownerId);
-    } else {
-      if (await db.one("SELECT 1 FROM hub_users WHERE github_id=? AND account_id=?", githubId, ownerId)) {
-        await removeUser(db, githubId, now, ownerId);
+    before = !!(await db.one(
+      "SELECT 1 FROM hub_users WHERE github_id=? AND account_id=?",
+      githubId,
+      ownerId,
+    ));
+    if (allow && !before) {
+      await db.run("INSERT INTO hub_users VALUES (?,?)", githubId, ownerId);
+      const implicit = await db.one<{ user_id: string }>(
+        `SELECT h.user_id FROM hub_members h JOIN github_users u ON u.user_id=h.user_id
+         WHERE u.github_id=? AND h.role='guest' AND h.explicit_role=0 FOR UPDATE`,
+        githubId,
+      );
+      if (implicit) {
+        await db.run(
+          "UPDATE hub_members SET role='user',explicit_role=1,updated_at=? WHERE user_id=?",
+          now,
+          implicit.user_id,
+        );
+        await accessAudit(
+          db,
+          now,
+          actor,
+          "site.role",
+          { before: "guest", after: "user" },
+          null,
+          implicit.user_id,
+        );
       }
+    } else if (!allow && before) {
+      await removeUser(db, githubId, now, ownerId);
     }
   } else {
     const { repoId, installationId } = c.body;
@@ -89,6 +143,7 @@ export async function changeAdmission(db: DB, appId: number, actor: string, c: A
       appId,
       repoId,
     );
+    before = !!old;
     ensure(!old || (old.ownerId === ownerId && old.installationId === installationId), "CONFLICT");
     if (allow && !old) {
       ensure(
@@ -114,7 +169,8 @@ export async function changeAdmission(db: DB, appId: number, actor: string, c: A
         repoId,
       );
       if (p) {
-        await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", p.project_id);
+        project = p.project_id;
+        await lockRepo(db, p.project_id);
         await db.run(
           `UPDATE github_projects SET status=CASE WHEN status='transfer' THEN status ELSE 'paused' END,
           checked_at=0 WHERE project_id=?`,
@@ -125,6 +181,21 @@ export async function changeAdmission(db: DB, appId: number, actor: string, c: A
       await db.run("DELETE FROM hub_repositories WHERE app_id=? AND repo_id=?", appId, repoId);
     }
   }
+  await accessAudit(
+    db,
+    now,
+    actor,
+    c.op,
+    {
+      before,
+      after: allow,
+      ownerId,
+      ...("repoId" in c.body ? { repoId: c.body.repoId } : {}),
+    },
+    project,
+    null,
+    "githubId" in c.body ? c.body.githubId : null,
+  );
   await securityLog(
     db,
     now,

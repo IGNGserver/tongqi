@@ -134,7 +134,15 @@ export async function setup(
       if (row.binding && (!operatorTag || row.operator_tag !== operatorTag)) await revoke(db);
     }
     const appId = integration?.config.appId ?? 0;
-    if (await db.one("SELECT 1 FROM hub_repositories WHERE app_id<>? LIMIT 1", appId))
+    if (
+      await db.one(
+        `SELECT 1 FROM github_projects WHERE app_id<>?
+       UNION ALL SELECT 1 FROM hub_repositories r JOIN hub_access_settings s ON s.singleton=1
+       WHERE r.app_id<>? AND s.schema_phase<>'new_only' LIMIT 1`,
+        appId,
+        appId,
+      )
+    )
       throw Error("GitHub App does not match site approvals");
   });
 
@@ -298,14 +306,15 @@ export async function setup(
     const account = await transaction(pool, async (db) => {
       await checkAttempt(db);
       const now = clock();
-      const userId = await bindGithubUser(db, person, now, true);
+      const profile = await bindGithubUser(db, person, now, true);
+      const { userId } = profile;
       await db.run(
         `UPDATE hub_setup SET stage='installed',sealed=?,pending_until=NULL,operator_tag=NULL,binding=NULL,expires=NULL,
          nonce=NULL,deadline=NULL WHERE singleton=1`,
         seal(key, app, origin, "installed"),
       );
-      await securityLog(db, now, "github.login", null, userId, String(person.id));
-      return { ...(await grantLogin(db, userId, now)), username: person.login };
+      await securityLog(db, now, "github.login", null, userId, "GitHub");
+      return { ...profile, ...(await grantLogin(db, userId, now)), username: person.login };
     });
     integration = { config, send };
     return account;

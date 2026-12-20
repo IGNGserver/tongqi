@@ -126,6 +126,14 @@ export async function transaction<T>(pool: Pool, action: (db: DB) => Promise<T>)
   }
 }
 
+async function migrationStatements(db: DB, sql: string, now: number) {
+  for (const statement of sql.split(/;\s*(?:\n|$)/)) {
+    if (!statement.trim()) continue;
+    const dates = statement.match(/:now\b/g) ?? [];
+    await db.run(statement.replace(/:now\b/g, "?"), ...dates.map(() => now));
+  }
+}
+
 export async function migrate(pool: Pool) {
   const dir = new URL("./migrations/", import.meta.url);
   const conn = await pool.getConnection();
@@ -143,8 +151,31 @@ export async function migrate(pool: Pool) {
       if (row && row.checksum !== checksum) throw Error("Applied migration changed: " + name);
       if (row) continue;
       // MySQL DDL commits implicitly. Each statement must tolerate interrupted startup.
-      for (const ddl of sql.split(/;\s*(?:\n|$)/)) if (ddl.trim()) await db.run(ddl);
-      await db.run("INSERT INTO migrations VALUES (?,?)", name, checksum);
+      const now = Date.now();
+      const [schema, backfill] = sql.split(/^-- transactional backfill\s*$/m);
+      await migrationStatements(db, schema, now);
+      if (backfill === undefined) {
+        await db.run("INSERT INTO migrations VALUES (?,?)", name, checksum);
+        continue;
+      }
+
+      // 008 keeps the dual reader available even when importing legacy rows fails.
+      // Only a committed backfill is recorded. Retry it under GET_LOCK on restart.
+      await conn.beginTransaction();
+      try {
+        await db.run("SELECT singleton FROM hub_access_settings WHERE singleton=1 FOR UPDATE");
+        await migrationStatements(db, backfill, now);
+        await db.run("INSERT INTO migrations VALUES (?,?)", name, checksum);
+        await conn.commit();
+      } catch {
+        await conn.rollback();
+        console.error("migration.backfill_failed");
+        await db.run(
+          "INSERT INTO hub_access_audit(sent_at,operation,detail) VALUES (?,'migration.backfill_failed','{}')",
+          now,
+        );
+        break;
+      }
     }
   } finally {
     try {

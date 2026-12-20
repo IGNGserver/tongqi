@@ -2,13 +2,14 @@ import { approved, removeUser, retireProject } from "./admissions.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
 import { z } from "zod";
-import { ensure } from "../../packages/coordination/errors.ts";
+import { ensure, fail, Fault } from "../../packages/coordination/errors.ts";
 import { transaction, type DB } from "../../packages/database/db.ts";
-import { verified } from "../../packages/github/client.ts";
+import { client, verified } from "../../packages/github/client.ts";
 import { directory, type Repository, type Roles } from "../../packages/github/directory.ts";
 import type { Context, Task } from "../../packages/protocol/v1.ts";
 import type { Integration } from "./github.ts";
 import { identify, securityLog, syncMember } from "./access.ts";
+import { accessAudit, bumpPolicy, isSiteAdmin, lockHub, lockRepo } from "./hub.ts";
 
 type Project = {
   repo_id: number;
@@ -72,7 +73,12 @@ async function pause(db: DB, p: Project, now: number, owner?: number) {
   if (status === "transfer") await retireProject(db, key, now);
 }
 
-type Person = { account_id: number; github_id: number; user_id: string };
+type Person = { github_id: number; user_id: string };
+
+function people(db: DB) {
+  return db.rows<Person>("SELECT github_id,user_id FROM github_users WHERE active=1");
+}
+
 async function applyRoles(db: DB, key: string, roles: Roles, now: number, people: Person[]) {
   const old = await db.rows<Member>("SELECT user_id,role FROM members WHERE project_id=? FOR UPDATE", key);
   const previous = new Map(old.map((m) => [m.user_id, m.role]));
@@ -113,15 +119,117 @@ async function register(db: DB, appId: number, r: Repository, now: number): Prom
 }
 
 export async function hubUser(db: DB, token: string, now: number) {
-  const { userId } = await identify(db, token, now);
-  const user = await db.one<{ githubId: number; admin: number }>(
-    `SELECT u.github_id githubId,
-    (a.github_id IS NOT NULL) admin FROM github_users u LEFT JOIN github_hub_admin a
-    ON a.github_id=u.github_id WHERE u.user_id=? AND u.active=1`,
-    userId,
+  await lockHub(db);
+  const actor = await identify(db, token, now);
+  // Hub administration and REST/App settings require the human login grant,
+  // never a project session or agent credential.
+  ensure(!actor.agentId && !actor.sessionId, "UNAUTHENTICATED");
+  const { user } = actor;
+  return { ...user, admin: isSiteAdmin(user.hubRole) };
+}
+
+// Discover the account from the App, never from a browser-provided owner ID.
+// The complete scoped scan checks repository identity before and after paging.
+export async function verifyBinding(
+  app: Integration,
+  body: { repo: string; installationId: number; repositoryId: number },
+  githubId: number,
+) {
+  const { installationId, repositoryId } = body;
+  try {
+    const current = verified(
+      z.object({ id: z.int().positive(), app_id: z.int().positive(), account: ref, suspended_at: z.null() }),
+      await client(app.config, app.send).appRead("/app/installations/" + installationId),
+    );
+    ensure(current.id === installationId && current.app_id === app.config.appId, "GITHUB_OWNER_REQUIRED");
+    const permit = { installationId, ownerId: current.account.id, repoId: repositoryId };
+    const scan = await directory(app.config, app.send, [permit], true);
+    const repo = scan.selected.get(repositoryId);
+    const roles = scan.roles.get(repositoryId);
+    ensure(repo && roles && repo.full_name === body.repo.toLowerCase(), "GITHUB_OWNER_REQUIRED");
+    ensure(repo.owner.id === githubId || roles.githubAdmins.has(githubId), "GITHUB_OWNER_REQUIRED");
+    return { repo, roles };
+  } catch (error) {
+    // Validation failures identify an ownership mismatch. Transport and
+    // malformed upstream responses are temporary GitHub availability errors.
+    if (error instanceof Fault && error.code === "GITHUB_OWNER_REQUIRED") throw error;
+    fail("GITHUB_UNAVAILABLE");
+  }
+}
+
+async function ensurePolicy(db: DB, key: string, now: number, minRole = "whitelist_only") {
+  if (!(await db.one("SELECT 1 FROM repo_access_policies WHERE project_id=?", key)))
+    await db.run(
+      "INSERT INTO repo_access_policies(project_id,min_role,created_at,updated_at) VALUES (?,?,?,?)",
+      key,
+      minRole,
+      now,
+      now,
+    );
+}
+
+// Caller rechecks the mode and human identity under the Hub lock after the network round trip.
+export async function bindRepository(
+  db: DB,
+  appId: number,
+  verified: Awaited<ReturnType<typeof verifyBinding>>,
+  now: number,
+) {
+  const { repo, roles } = verified;
+  const legacy = (await lockHub(db, true)).schemaPhase !== "new_only";
+  await revision(db);
+  ensure(
+    !(await db.one("SELECT 1 FROM github_projects WHERE repo_id=? FOR UPDATE", repo.id)),
+    "REPO_ALREADY_BOUND",
   );
-  ensure(user, "UNAUTHENTICATED");
-  return { userId, githubId: user.githubId, admin: !!user.admin };
+  if (legacy) {
+    const prior = await db.one<{ account_id: number; installation_id: number }>(
+      "SELECT account_id,installation_id FROM hub_repositories WHERE app_id=? AND repo_id=? FOR UPDATE",
+      appId,
+      repo.id,
+    );
+    ensure(
+      !prior || (prior.account_id === repo.owner.id && prior.installation_id === repo.installationId),
+      "CONFLICT",
+    );
+    if (!prior)
+      await db.run(
+        "INSERT INTO hub_repositories(app_id,repo_id,installation_id,account_id) VALUES (?,?,?,?)",
+        appId,
+        repo.id,
+        repo.installationId,
+        repo.owner.id,
+      );
+  }
+  const { project_id: projectId } = await register(db, appId, repo, now);
+  await ensurePolicy(db, projectId, now, "user");
+  await applyRoles(db, projectId, roles, now, await people(db));
+  await db.run("UPDATE github_projects SET status='active',checked_at=? WHERE project_id=?", now, projectId);
+  return { projectId, repo: repo.full_name, status: "active", policy: { minRole: "user" } };
+}
+
+// Continue to scan bound projects after legacy admissions become read-only.
+// Per-user refresh is limited to the caller's invitations/relationships.
+async function bindings(db: DB, appId: number, legacy: boolean, githubId?: number) {
+  if (legacy && !githubId) return approved(db, appId);
+  const bound = await db.rows<{ installationId: number; ownerId: number; repoId: number }>(
+    `SELECT g.installation_id installationId,g.account_id ownerId,g.repo_id repoId
+     FROM github_projects g JOIN repo_access_policies p ON p.project_id=g.project_id
+     WHERE g.app_id=? AND (? IS NULL OR g.account_id=? OR EXISTS (
+       SELECT 1 FROM members m JOIN github_users u ON u.user_id=m.user_id
+       WHERE m.project_id=g.project_id AND u.github_id=? AND m.role IN ('admin','owner')) OR EXISTS (
+       SELECT 1 FROM repo_access_entries e WHERE e.project_id=g.project_id AND e.github_id=? AND e.list_kind='whitelist'))
+     ORDER BY g.project_id`,
+    appId,
+    githubId ?? null,
+    githubId ?? null,
+    githubId ?? null,
+    githubId ?? null,
+  );
+  if (!legacy) return bound;
+  // A new REST binding does not imply a legacy account-wide invitation.
+  const invitations = await approved(db, appId, githubId);
+  return [...new Map([...bound, ...invitations].map((r) => [r.repoId, r])).values()];
 }
 
 // A newer scan or a signed change supersedes any REST reads already in flight.
@@ -166,9 +274,10 @@ export async function refreshSoon(pool: Pool, app: Integration, clock: () => num
 
 async function scan(pool: Pool, app: Integration, clock: () => number, approval?: Approval, scope?: Scope) {
   const appId = app.config.appId;
-  const { version, permits } = await transaction(pool, async (db) => {
+  const { version, permits, legacy } = await transaction(pool, async (db) => {
+    const legacy = (await lockHub(db)).schemaPhase !== "new_only";
     const version = await revision(db);
-    const all = await approved(db, appId, scope && "githubId" in scope ? scope.githubId : undefined);
+    const all = await bindings(db, appId, legacy, scope && "githubId" in scope ? scope.githubId : undefined);
     const permits = all.filter(
       (a) =>
         (!approval || approval.repoId === a.repoId) &&
@@ -176,14 +285,15 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
           !("installationId" in scope) ||
           (a.installationId === scope.installationId && (!scope.repos || scope.repos.includes(a.repoId)))),
     );
-    for (const a of permits)
-      await db.run(
-        "UPDATE hub_repositories SET scan_id=? WHERE app_id=? AND repo_id=?",
-        version,
-        appId,
-        a.repoId,
-      );
-    return { version, permits };
+    if (legacy)
+      for (const a of permits)
+        await db.run(
+          "UPDATE hub_repositories SET scan_id=? WHERE app_id=? AND repo_id=?",
+          version,
+          appId,
+          a.repoId,
+        );
+    return { version, permits, legacy };
   });
   const started = clock();
   const { selected, roles, unavailable, suspended, mismatched } = await directory(
@@ -193,12 +303,18 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
     !!scope || !!approval,
   );
   return transaction(pool, async (db) => {
-    await db.run("SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE");
-    const current = await db.rows<{ repo_id: number; installation_id: number }>(
-      "SELECT repo_id,installation_id FROM hub_repositories WHERE app_id=? AND scan_id=?",
-      appId,
-      version,
+    ensure(((await lockHub(db, true)).schemaPhase !== "new_only") === legacy, "CONFLICT");
+    const latest = await db.one<{ revision: number }>(
+      "SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE",
     );
+    ensure(legacy || latest?.revision === version, "CONFLICT");
+    const current = legacy
+      ? await db.rows<{ repo_id: number; installation_id: number }>(
+          "SELECT repo_id,installation_id FROM hub_repositories WHERE app_id=? AND scan_id=?",
+          appId,
+          version,
+        )
+      : permits.map((a) => ({ repo_id: a.repoId, installation_id: a.installationId }));
     const valid = new Map(current.map((r) => [r.repo_id, r.installation_id]));
     ensure(!permits.length || valid.size, "CONFLICT");
     const now = clock();
@@ -210,16 +326,14 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
     for (const r of selected.values())
       if (valid.has(r.id) && roles.has(r.id) && !known.has(r.id))
         projects.push(await register(db, appId, r, now));
-    const people = await db.rows<Person>(
-      `SELECT u.github_id,u.user_id,h.account_id FROM github_users u
-       JOIN hub_users h ON h.github_id=u.github_id WHERE u.active=1`,
-    );
+    const identities = await people(db);
+    projects.sort((a, b) => a.project_id.localeCompare(b.project_id));
     let confirmed = false;
     for (const p of projects) {
       const installationId = valid.get(p.repo_id);
       if (!installationId) continue;
       const key = p.project_id;
-      await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", key);
+      await lockRepo(db, key);
       const r = selected.get(p.repo_id);
       if (!r) {
         if (mismatched.has(installationId)) await pause(db, p, now);
@@ -227,7 +341,7 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
           await pause(db, p, now);
           if (!suspended.has(installationId)) {
             await retireProject(db, key, now);
-            await db.run("DELETE FROM hub_proofs WHERE app_id=? AND repo_id=?", appId, p.repo_id);
+            if (legacy) await db.run("DELETE FROM hub_proofs WHERE app_id=? AND repo_id=?", appId, p.repo_id);
           }
         }
         continue;
@@ -258,13 +372,8 @@ async function scan(pool: Pool, app: Integration, clock: () => number, approval?
       if (r.full_name !== p.repo) await rename(db, p, r.full_name, now);
       // Never carry a link or agent across installation identities.
       if (p.installation_id !== r.installationId) await retireProject(db, key, now);
-      await applyRoles(
-        db,
-        key,
-        members,
-        now,
-        people.filter((u) => u.account_id === r.owner.id),
-      );
+      await ensurePolicy(db, key, now);
+      await applyRoles(db, key, members, now, identities);
       await db.run(
         `UPDATE github_projects SET status='active',pending_owner=NULL,repo=?,installation_id=?,
         account_id=?,checked_at=? WHERE project_id=?`,
@@ -318,6 +427,7 @@ export async function directoryEvent(
   const data = verified(payload, raw);
   const appId = app.config.appId;
   const refresh = await transaction(pool, async (db) => {
+    const legacy = (await lockHub(db, true)).schemaPhase !== "new_only";
     await db.run("SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE");
     const authorization = event === "github_app_authorization";
     const transfer = event === "repository" && data.action === "transferred";
@@ -328,14 +438,7 @@ export async function directoryEvent(
     if (authorization) {
       if (data.installation || data.repository || data.organization) return;
       ensure(data.action === "revoked" && data.sender, "INVALID");
-      if (
-        !(await db.one(
-          "SELECT 1 FROM github_users WHERE github_id=? UNION ALL SELECT 1 FROM hub_users WHERE github_id=?",
-          data.sender.id,
-          data.sender.id,
-        ))
-      )
-        return;
+      if (!(await db.one("SELECT 1 FROM github_users WHERE github_id=?", data.sender.id))) return;
     } else {
       if (!installationId || (data.installation?.app_id && data.installation.app_id !== appId)) return;
       if ((removed || added) && !affected) return;
@@ -343,7 +446,7 @@ export async function directoryEvent(
     }
     const matches = authorization
       ? []
-      : (await approved(db, appId)).filter(
+      : (await bindings(db, appId, legacy)).filter(
           (a) =>
             a.installationId === installationId &&
             (!data.installation?.account || data.installation.account.id === a.ownerId) &&
@@ -368,28 +471,54 @@ export async function directoryEvent(
     await db.run("INSERT INTO github_directory_deliveries VALUES (?,?,?)", appId, delivery, fingerprint);
     const now = clock();
     if (authorization && data.sender) {
-      await db.run("UPDATE hub_policy SET epoch=epoch+1 WHERE singleton=1");
+      await bumpPolicy(db);
       await removeUser(db, data.sender.id, now);
-      await securityLog(db, now, "authorization.revoked", null, null, String(data.sender.id));
+      await accessAudit(
+        db,
+        now,
+        null,
+        "authorization.revoked",
+        { active: false },
+        null,
+        null,
+        data.sender.id,
+      );
+      await securityLog(db, now, "authorization.revoked", null, null, "GitHub");
       return;
     }
     if (!installationId) return;
     const suspended = event === "installation" && data.action === "suspend";
     const deleted = (event === "installation" || event === "repository") && data.action === "deleted";
     if (transfer) ensure(data.repository?.owner, "INVALID");
-    if (transfer || deleted || removed || suspended)
-      await db.run("UPDATE hub_policy SET epoch=epoch+1 WHERE singleton=1");
+    if (transfer || deleted || removed || suspended) await bumpPolicy(db);
+    const projects = await db.rows<Project>(
+      "SELECT * FROM github_projects WHERE app_id=? AND installation_id=? ORDER BY project_id",
+      appId,
+      installationId,
+    );
+    const byId = new Map(projects.map((p) => [p.repo_id, p]));
+    const key = (repoId: number) => byId.get(repoId)?.project_id ?? "";
+    matches.sort((a, b) => key(a.repoId).localeCompare(key(b.repoId)));
     for (const a of matches) {
-      const p = await db.one<Project>(
-        "SELECT * FROM github_projects WHERE app_id=? AND repo_id=?",
-        appId,
-        a.repoId,
-      );
-      if (p) await db.run("SELECT id FROM projects WHERE id=? FOR UPDATE", p.project_id);
-      await db.run("UPDATE hub_repositories SET scan_id=0 WHERE app_id=? AND repo_id=?", appId, a.repoId);
-      if (deleted || removed || transfer)
+      const p = byId.get(a.repoId);
+      if (p) await lockRepo(db, p.project_id);
+      if (legacy)
+        await db.run("UPDATE hub_repositories SET scan_id=0 WHERE app_id=? AND repo_id=?", appId, a.repoId);
+      if (legacy && (deleted || removed || transfer))
         await db.run("DELETE FROM hub_proofs WHERE app_id=? AND repo_id=?", appId, a.repoId);
       if (!p) continue;
+      if (transfer || suspended || deleted || removed)
+        await accessAudit(
+          db,
+          now,
+          null,
+          "github.binding.changed",
+          {
+            before: p.status,
+            after: transfer ? "transfer" : "paused",
+          },
+          p.project_id,
+        );
       if (transfer && data.repository?.owner && data.repository.owner.id !== p.account_id) {
         await pause(db, p, now, data.repository.owner.id);
       } else if (suspended || deleted || removed) {

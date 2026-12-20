@@ -1,4 +1,5 @@
 import { fixtures } from "./fixtures.ts";
+import { exerciseMcp } from "./access-mcp.ts";
 import { githubFlow } from "./github-flow.ts";
 import { transaction } from "../packages/database/db.ts";
 import { maintain } from "../apps/server/lifecycle.ts";
@@ -291,9 +292,14 @@ test(
       tools,
     );
     const run = (name: string, args: unknown) => rpc(b.token, "tools/call", { name, arguments: args });
-    const deniedProject = await run("get_context", other);
-    assert.equal(deniedProject.isError, true);
-    assert.equal(JSON.parse(deniedProject.content[0].text).error.code, "FORBIDDEN");
+    const deniedProject = await post("/mcp", b.token, {
+      jsonrpc: "2.0", method: "tools/call", id: 42, params: { name: "get_context", arguments: other },
+    });
+    assert.equal(deniedProject.status, 200);
+    const blocked = await deniedProject.json();
+    assert.equal(blocked.result, undefined);
+    assert.equal(blocked.error.code, -32030);
+    assert.equal(blocked.error.data.code, "MCP_REPO_ACCESS_REVOKED");
     const created = await run("start_task", { ...write(p), title: "从 MCP 创建" });
     const createdId = output.start_task.parse(JSON.parse(created.content[0].text)).task.taskId;
     assert.equal((await call("get_context", a.token, p)).tasks[0].taskId, createdId);
@@ -557,4 +563,8 @@ test("optional activity expiry preserves messages and live-token receipts in the
   assert.deepEqual(await call("send_message", b.token, message), sent);
   await transaction(db.pool, (conn) => maintain(conn, now + 8 * 86400000, 0));
   assert.deepEqual(await call("send_message", b.token, message), sent);
+});
+
+test("MySQL enforces immediate MCP token, account, role and repo revocation", async () => {
+  await exerciseMcp(db.pool);
 });

@@ -57,6 +57,7 @@ let current = pull(1),
   exchanges = 0;
 let pause: (() => Promise<void>) | undefined;
 beforeEach(() => {
+  exchanges = 0;
   scenario = "";
   current = pull(1);
 });
@@ -280,6 +281,44 @@ async function hook(event: string, data: object, key = config.webhookSecret, del
   });
   return res.status;
 }
+
+test("REST GitHub App callback uses bound state once, replays only the safe receipt and accepts legacy state", async () => {
+  const a = await setup();
+  const route = url + "/v1/my/repos/" + a.p.projectId + "/github-app/";
+  async function post(action: string, body: object, status = 200) {
+    const response = await fetch(route + action, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + a.owner.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, status, action);
+    return response.json();
+  }
+  actor.id = a.owner.githubId;
+  repository.id = a.repoId;
+  const requestId = randomUUID();
+  const startData = await post("start", { requestId });
+  assert.equal(Date.parse(startData.expiresAt), now + 300000);
+  await post("start", { requestId }, 409);
+  challenge = new URL(startData.authorizeUrl).searchParams.get("code_challenge")!;
+  const body = { state: startData.state, code: randomUUID(), requestId: randomUUID() };
+  const linked = await post("callback", body);
+  assert.equal(linked.repositoryId, a.repoId);
+  assert.ok(!("pulls" in linked));
+  const attempts = exchanges;
+  assert.equal((await post("callback", body)).linkId, linked.linkId);
+  assert.equal(attempts, exchanges);
+  await call("disconnect_github_app", a.owner.token, { ...a.p, linkId: linked.linkId });
+  await post("callback", { ...body, requestId: randomUUID() }, 403);
+  const legacy = await start(a);
+  const linkedAgain = await post("callback", {
+    state: legacy.state,
+    code: legacy.code,
+    requestId: randomUUID(),
+  });
+  assert.notEqual(linkedAgain.linkId, linked.linkId);
+  await call("disconnect_github_app", a.owner.token, { ...a.p, linkId: linkedAgain.linkId });
+});
 
 test("onboarding requires a bound repo, human admin, same login and one-time unexpired PKCE challenge", async () => {
   const a = await setup(),

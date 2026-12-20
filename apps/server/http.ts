@@ -3,15 +3,14 @@ import type { Pool } from "mysql2/promise";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { ensure, fail, Fault } from "../../packages/coordination/errors.ts";
-import { transaction } from "../../packages/database/db.ts";
+import { rest } from "./rest.ts";
 import type { Setup } from "./setup.ts";
 import type { Integration } from "./github.ts";
 import { directoryEvent } from "./directory.ts";
 import { appDelivery } from "../../packages/github/delivery.ts";
 import { webhook } from "../../packages/github/webhook.ts";
-import { mcp } from "../../packages/mcp/http.ts";
+import { mcpRequest } from "./mcp.ts";
 import { input, type Response } from "../../packages/protocol/v1.ts";
-import { authorize, digest } from "./access.ts";
 import { service, type Service } from "./service.ts";
 
 async function bytes(req: IncomingMessage, limit = 1024 * 1024) {
@@ -96,6 +95,16 @@ export function server(pool: Pool, clock: () => number = Date.now, initial?: Int
         return;
       }
       ensure(sameHost(req), "FORBIDDEN");
+      const token = /^Bearer ([\w-]+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
+      if (req.url?.startsWith("/v1/")) {
+        const route = rest(req.method!, req.url);
+        if (route) {
+          const response = await route(pool, clock, await active(), token,
+            req.method === "GET" ? undefined : await read(req, 16384));
+          res.writeHead(response.status).end(JSON.stringify(response.data));
+          return;
+        }
+      }
       ensure(req.method === "POST", "NOT_FOUND");
       const setupPath = /^\/v1\/setup\/([a-z]+)$/.exec(req.url ?? "");
       if (setupPath) {
@@ -133,23 +142,13 @@ export function server(pool: Pool, clock: () => number = Date.now, initial?: Int
         );
         return;
       }
-      const token = /^Bearer ([\w-]+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
       const match = /^\/v1\/([a-z_]+)$/.exec(req.url ?? "");
       if (match) {
         res.end(JSON.stringify(await call(match[1], await read(req), token)));
         return;
       }
       ensure(req.url === "/mcp", "NOT_FOUND");
-      await transaction(pool, async (db) => {
-        const row = await db.one<{ p: string }>(
-          "SELECT project_id p FROM credentials WHERE digest=? AND session_id IS NOT NULL",
-          digest(token),
-        );
-        ensure(row, "UNAUTHENTICATED");
-        // Metadata requires a valid session too. Tool dispatch rechecks under its own project lock.
-        ensure((await authorize(db, token, row.p, clock)).sessionId, "FORBIDDEN");
-      });
-      const result = await mcp(call, await read(req), token);
+      const result = await mcpRequest(pool, clock, await read(req), token);
       if (result === null) res.writeHead(202).end();
       else res.end(JSON.stringify(result));
     } catch (e) {
