@@ -16,7 +16,14 @@ import {
   type Task
 } from "../src/lib/protocol.ts";
 import { assertUrlHasNoSecrets, redactSensitive } from "../src/lib/redaction.ts";
-import { IdempotentRequestTracker } from "../src/lib/api.ts";
+import { callRest, IdempotentRequestTracker, TongqiApiError } from "../src/lib/api.ts";
+import {
+  ACCESS_MODE_META,
+  ACCESS_REASON_META,
+  HUB_ROLE_META,
+  MIN_ROLE_META,
+  PRECEDENCE_STEPS
+} from "../src/lib/access.ts";
 import { githubCallback, setupRequest } from "../src/lib/setup.ts";
 import { hasStateChangingEvent, mergeDedupedEvents } from "../src/lib/realtime.ts";
 import {
@@ -255,4 +262,74 @@ test("setup accepts only the expected GitHub callback, supports cancellation and
   channel.postMessage({ state: retry.state, code: "current" });
   assert.deepEqual(await response, { state: retry.state, code: "current" });
   assert.deepEqual(targets, [start.authorizeUrl, retry.authorizeUrl]);
+});
+
+test("callRest sends query params only on GET and JSON body on DELETE/PATCH/POST", async (t) => {
+  const seen: Array<{ url: string; method: string; contentType: string | null; body: unknown }> = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    seen.push({
+      url,
+      method: init.method ?? "GET",
+      contentType: headers.get("content-type"),
+      body: init.body ? JSON.parse(String(init.body)) : undefined
+    });
+    return Response.json({ ok: true });
+  });
+
+  await callRest({
+    method: "GET",
+    path: "/v1/repos",
+    query: { limit: 20, search: "demo", empty: undefined },
+    options: { token: "tok_test" }
+  });
+  await callRest({
+    method: "DELETE",
+    path: "/v1/settings/mcp/tokens/00000000-0000-4000-8000-000000000001",
+    body: { requestId: "00000000-0000-4000-8000-000000000002" },
+    options: { token: "tok_test" }
+  });
+
+  assert.equal(seen[0].url, "/v1/repos?limit=20&search=demo");
+  assert.equal(seen[0].method, "GET");
+  assert.equal(seen[0].contentType, null);
+  assert.equal(seen[0].body, undefined);
+
+  assert.equal(seen[1].method, "DELETE");
+  assert.equal(seen[1].contentType, "application/json");
+  assert.deepEqual(seen[1].body, { requestId: "00000000-0000-4000-8000-000000000002" });
+});
+
+test("callRest maps Step 2 access-model error codes cleanly", async (t) => {
+  const codes = [
+    ["ACCOUNT_DISABLED", 403],
+    ["OWNER_DEMOTION_FORBIDDEN", 400],
+    ["MCP_REPO_BLACKLISTED", 403]
+  ] as const;
+  for (const [code, status] of codes) {
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ error: { code, message: code } }, { status })
+    );
+    await assert.rejects(
+      callRest({ method: "GET", path: "/v1/session", options: { token: "tok" } }),
+      (err: unknown) => err instanceof TongqiApiError && err.code === code && err.status === status
+    );
+    t.mock.restoreAll();
+  }
+});
+
+test("access.ts label maps match SPEC.md Chinese labels and precedence", () => {
+  assert.equal(HUB_ROLE_META.guest.label, "访客");
+  assert.equal(HUB_ROLE_META.user.label, "普通用户");
+  assert.equal(HUB_ROLE_META.hub_admin.label, "中枢管理员");
+  assert.equal(HUB_ROLE_META.owner.label, "站长");
+  assert.equal(ACCESS_MODE_META.public.label, "公开模式");
+  assert.equal(ACCESS_MODE_META.approval.label, "审批模式");
+  assert.equal(ACCESS_MODE_META.private.label, "纯私有");
+  assert.deepEqual(
+    PRECEDENCE_STEPS.map((s) => s.label),
+    ["黑名单", "白名单", "最低角色层级"]
+  );
+  assert.equal(MIN_ROLE_META.whitelist_only.label, "仅白名单可访问");
+  assert.equal(ACCESS_REASON_META.REPO_BLACKLISTED.label, "黑名单拦截");
 });

@@ -384,195 +384,169 @@ async function run() {
     // Verify unused nav variable isn't broken by referencing it
     assert.ok(await nav.isVisible());
 
-    // 8b. Onboarding stepper: every step after step 1 has a consistent previous-step
-    // button that preserves drafts/lists and fits 375px in both themes.
-    const onboardingContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });
-    const onboardingPage = await onboardingContext.newPage();
-    const onboardingErrors = [];
-    onboardingPage.on("pageerror", (err) => onboardingErrors.push(err.message));
-    onboardingPage.setDefaultTimeout(12000);
-    await onboardingPage.addInitScript((auth) => {
+    // 8b. Step 3 Access Model 4-section IA: guest empty state, owner 4 panels,
+    // access modes, 4 role labels, repo rules, MCP tokens, preserved ← 上一步 stepper,
+    // light/dark + 375px mobile overflow.
+    const guestUser = hub._testing.issueUserToken("e2e_guest_zero", "guest");
+    const adminUser = hub._testing.issueUserToken("e2e_hub_admin", "hub_admin");
+    const regularUser = hub._testing.issueUserToken("e2e_hub_user", "user");
+    const siteOwner = hub._testing.issueUserToken("e2e_site_owner", "owner");
+    hub._testing.setHubMemberRole(owner.userId, "hub_admin");
+    hub._testing.setHubMode("approval", true);
+
+    // 8b-i. Guest with 0 repos always enters dashboard with empty state (no redirect to login)
+    const guestContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const guestPage = await guestContext.newPage();
+    const guestErrors = [];
+    guestPage.on("pageerror", (err) => guestErrors.push(err.message));
+    guestPage.setDefaultTimeout(12000);
+    await guestPage.addInitScript((auth) => {
       sessionStorage.setItem("tongqi.web.userAuth.v1", JSON.stringify(auth));
-    }, {
-      token: "usr_e2e_onboarding_local_token_1234567890",
-      userId: "onboarding-admin",
-      username: "e2e_onboarding_admin"
-    });
-    const admissions = { users: [], repositories: [] };
-    const githubStatus = {
-      githubId: 4242,
-      admin: true,
-      installUrl: "https://github.com/apps/fixture-tongqi/installations/new",
-      pending: [],
-      transfers: [],
-      stale: false
-    };
-    await onboardingContext.route("https://github.com/**", (route) => route.abort());
-    await onboardingContext.route("**/v1/*", async (route) => {
-      const req = route.request();
-      const url = new URL(req.url());
-      if (url.origin !== webOrigin) return route.abort();
-      const op = url.pathname.slice("/v1/".length);
-      const body = req.postDataJSON?.() ?? {};
-      if (op === "list_projects") return route.fulfill({ json: { projects: [] } });
-      if (op === "github_status") return route.fulfill({ json: githubStatus });
-      if (op === "list_hub_admissions") return route.fulfill({ json: admissions });
-      if (op === "set_hub_user") {
-        const index = admissions.users.findIndex(
-          (u) => u.ownerId === body.ownerId && u.githubId === body.githubId
+    }, guestUser);
+    await guestPage.goto(webOrigin, { waitUntil: "networkidle" });
+    await guestPage.getByTestId("panel-home").waitFor();
+    await guestPage.getByTestId("hub-role-badge").filter({ hasText: "访客" }).waitFor();
+    await guestPage.getByTestId("hub-mode-badge").filter({ hasText: "审批模式" }).waitFor();
+    await guestPage.getByTestId("home-empty-state").waitFor();
+    await guestPage.getByTestId("nav-home").waitFor();
+    await guestPage.getByTestId("nav-usage").waitFor();
+    assert.equal(await guestPage.getByTestId("nav-my-repos").count(), 0);
+    assert.equal(await guestPage.getByTestId("nav-site-admin").count(), 0);
+    await guestPage.setViewportSize({ width: 375, height: 812 });
+    const guestTheme = guestPage.getByRole("radiogroup", { name: "主题模式" });
+    for (const themeName of ["light", "dark"]) {
+      await guestTheme
+        .getByRole("radio", { name: themeName === "light" ? /浅色模式/ : /深色模式/ })
+        .click();
+      await guestPage.waitForFunction((t) => document.documentElement.dataset.theme === t, themeName);
+      const metrics = await guestPage.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assertNoHorizontalOverflow(metrics, `guest empty state ${themeName}`);
+    }
+    assert.equal(guestErrors.length, 0, `Guest page errors: ${guestErrors.join("; ")}`);
+    await guestContext.close();
+
+    // 8b-ii. Owner 4-section IA + preserved ← 上一步 stepper + repo rules + MCP tokens + modes + roles
+    const ownerContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const ownerPage = await ownerContext.newPage();
+    const ownerErrors = [];
+    ownerPage.on("pageerror", (err) => ownerErrors.push(err.message));
+    ownerPage.on("dialog", (dialog) => void dialog.accept());
+    ownerPage.setDefaultTimeout(12000);
+    await ownerPage.addInitScript((auth) => {
+      sessionStorage.setItem("tongqi.web.userAuth.v1", JSON.stringify(auth));
+    }, siteOwner);
+    await ownerPage.goto(webOrigin, { waitUntil: "networkidle" });
+    await ownerPage.getByTestId("panel-home").waitFor();
+    await ownerPage.getByTestId("hub-role-badge").filter({ hasText: "站长" }).waitFor();
+    await ownerPage.getByTestId("nav-home").waitFor();
+    await ownerPage.getByTestId("nav-usage").waitFor();
+    await ownerPage.getByTestId("nav-my-repos").waitFor();
+    await ownerPage.getByTestId("nav-site-admin").waitFor();
+
+    // 使用设置: create, rotate, and revoke MCP token
+    await ownerPage.getByTestId("nav-usage").click();
+    await ownerPage.getByTestId("panel-usage").waitFor();
+    await ownerPage.getByTestId("mcp-token-label-input").fill("e2e-codex-token");
+    await ownerPage.getByTestId("create-mcp-token-btn").click();
+    await ownerPage.getByTestId("minted-mcp-token").waitFor();
+    await ownerPage.getByTestId("dismiss-mcp-token-btn").click();
+    await ownerPage.getByTestId("rotate-mcp-token-btn").first().click();
+    await ownerPage.getByTestId("minted-mcp-token").waitFor();
+    await ownerPage.getByTestId("dismiss-mcp-token-btn").click();
+    await ownerPage.getByTestId("revoke-mcp-token-btn").first().click();
+    await ownerPage.getByText(/已吊销/).first().waitFor();
+
+    // 我的仓库: ← 上一步 stepper draft preservation + bind + precedence + whitelist/blacklist
+    await ownerPage.getByTestId("nav-my-repos").click();
+    await ownerPage.getByTestId("panel-my-repos").waitFor();
+    await ownerPage.getByTestId("toggle-bind-stepper-btn").click();
+    await ownerPage.getByTestId("bind-repo-stepper").waitFor();
+    assert.equal(await ownerPage.getByTestId("onboarding-step-1-prev").count(), 0);
+    await ownerPage.getByTestId("onboarding-step-1-next").click();
+    await ownerPage.getByTestId("onboarding-step-2-prev").waitFor();
+    await ownerPage.getByTestId("bind-repo-name-input").fill("org/step3-demo");
+    await ownerPage.getByTestId("bind-install-id-input").fill("9001");
+    await ownerPage.getByTestId("bind-repo-id-input").fill("7001");
+
+    // Walk backward and verify drafts persist
+    await ownerPage.getByTestId("onboarding-step-2-prev").click();
+    await ownerPage.getByTestId("onboarding-step-1-next").click();
+    assert.equal(await ownerPage.getByTestId("bind-repo-name-input").inputValue(), "org/step3-demo");
+    assert.equal(await ownerPage.getByTestId("bind-install-id-input").inputValue(), "9001");
+    assert.equal(await ownerPage.getByTestId("bind-repo-id-input").inputValue(), "7001");
+
+    // Walk forward to step 3 and back to step 2 via ← 上一步
+    await ownerPage.getByTestId("onboarding-step-2-next").click();
+    await ownerPage.getByTestId("onboarding-step-3-prev").click();
+    assert.equal(await ownerPage.getByTestId("bind-repo-name-input").inputValue(), "org/step3-demo");
+
+    // Submit bind & inspect precedence banner + policy + allowlist/blacklist
+    await ownerPage.getByTestId("bind-repo-submit-btn").click();
+    await ownerPage.getByTestId("repo-precedence-banner").waitFor();
+    const bannerText = await ownerPage.getByTestId("repo-precedence-banner").innerText();
+    assert.ok(bannerText.includes("黑名单 > 白名单 > 最低角色层级"));
+    await ownerPage.getByTestId("repo-min-role-select").selectOption("user");
+    await ownerPage.getByTestId("save-repo-policy-btn").click();
+    await ownerPage.getByText(/最低角色层级/).first().waitFor();
+    await ownerPage.getByTestId("allowlist-github-id-input").fill(String(guestUser.githubId));
+    await ownerPage.getByTestId("allowlist-add-btn").click();
+    await ownerPage.getByTestId("allowlist-entry-row").first().waitFor();
+    await ownerPage.getByTestId("allowlist-tab-blacklist").click();
+    await ownerPage.getByTestId("allowlist-github-id-input").fill(String(regularUser.githubId));
+    await ownerPage.getByTestId("allowlist-add-btn").click();
+    await ownerPage.getByTestId("allowlist-entry-row").first().waitFor();
+
+    // 站点管理: 3 modes + 4 roles + locked owner + migration + owner tab
+    await ownerPage.getByTestId("nav-site-admin").click();
+    await ownerPage.getByTestId("panel-site-admin").waitFor();
+    await ownerPage.getByTestId("access-mode-option-public").waitFor();
+    await ownerPage.getByTestId("access-mode-option-approval").waitFor();
+    await ownerPage.getByTestId("access-mode-option-private").waitFor();
+    await ownerPage.getByTestId("access-mode-option-private").click();
+    await ownerPage.getByTestId("save-site-mode-btn").click();
+    await ownerPage.getByText(/已切换为「纯私有」/).waitFor();
+
+    await ownerPage.getByTestId("site-tab-users").click();
+    await ownerPage.getByTestId("owner-role-locked").filter({ hasText: "站长" }).waitFor();
+    assert.equal(await ownerPage.getByTestId("owner-role-locked").count(), 1, "Expected exactly one locked owner row");
+    const usersText = await ownerPage.getByTestId("panel-site-admin").innerText();
+    for (const label of ["访客", "普通用户", "中枢管理员", "站长"]) {
+      assert.ok(usersText.includes(label), `Expected role label ${label} in 用户管理`);
+    }
+    assert.ok(adminUser.githubId > 0);
+    await ownerPage.getByTestId("site-tab-migration").click();
+    await ownerPage.getByRole("button", { name: "运行对账检查" }).waitFor();
+    await ownerPage.getByTestId("site-tab-owner").click();
+    await ownerPage.getByTestId("ownership-transfer-card").waitFor();
+
+    // Mobile 375px + light/dark overflow checks across all 4 panels
+    await ownerPage.setViewportSize({ width: 375, height: 812 });
+    const ownerTheme = ownerPage.getByRole("radiogroup", { name: "主题模式" });
+    for (const panelNav of ["nav-home", "nav-usage", "nav-my-repos", "nav-site-admin"]) {
+      await ownerPage.getByTestId(panelNav).click();
+      await ownerPage.waitForTimeout(120);
+      for (const themeName of ["light", "dark"]) {
+        await ownerTheme
+          .getByRole("radio", { name: themeName === "light" ? /浅色模式/ : /深色模式/ })
+          .click();
+        await ownerPage.waitForFunction(
+          (theme) => document.documentElement.dataset.theme === theme,
+          themeName
         );
-        if (body.allow && index === -1)
-          admissions.users.push({ ownerId: body.ownerId, githubId: body.githubId });
-        if (!body.allow && index !== -1) admissions.users.splice(index, 1);
-        return route.fulfill({ json: { ok: true } });
-      }
-      if (op === "set_hub_repository") {
-        const index = admissions.repositories.findIndex((r) => r.repoId === body.repoId);
-        const next = {
-          ownerId: body.ownerId,
-          installationId: body.installationId,
-          repoId: body.repoId
-        };
-        if (body.allow && index === -1) admissions.repositories.push(next);
-        if (!body.allow && index !== -1) admissions.repositories.splice(index, 1);
-        return route.fulfill({ json: { ok: true } });
-      }
-      if (op === "refresh_github") return route.fulfill({ json: { complete: true } });
-      return route.fulfill({
-        status: 404,
-        json: { error: { code: "NOT_FOUND", message: `Unexpected ${op}` } }
-      });
-    });
-    const onboardingDialogs = [];
-    onboardingPage.on("dialog", (dialog) => {
-      onboardingDialogs.push(dialog.message());
-      void dialog.accept();
-    });
-    await onboardingPage.goto(webOrigin, { waitUntil: "networkidle" });
-    await onboardingPage
-      .getByTestId("onboarding-heading")
-      .filter({ hasText: "接入你的第一个项目" })
-      .waitFor();
-    await onboardingPage.getByTestId("onboarding-install-link").waitFor();
-    assert.equal(await onboardingPage.getByRole("button", { name: "上一步", exact: true }).count(), 0);
-    assert.equal(await onboardingPage.getByTestId("onboarding-step-1-prev").count(), 0);
-
-    await onboardingPage.getByTestId("onboarding-step-1-next").click();
-    await onboardingPage.getByTestId("hub-admissions").waitFor();
-    const step2Prev = onboardingPage.getByTestId("onboarding-step-2-prev");
-    const step2Next = onboardingPage.getByTestId("onboarding-step-2-next");
-    await step2Prev.waitFor();
-    assert.equal(await onboardingPage.getByRole("button", { name: "上一步", exact: true }).count(), 1);
-    const desktopStep2Prev = await step2Prev.boundingBox();
-    const desktopStep2Next = await step2Next.boundingBox();
-    assert.ok(desktopStep2Prev && desktopStep2Next);
-    assert.ok(desktopStep2Prev.x < desktopStep2Next.x, "Previous action should sit before primary action");
-    assert.ok(
-      Math.abs(desktopStep2Prev.y - desktopStep2Next.y) < 2,
-      "Previous and primary actions should share a row on desktop"
-    );
-
-    await onboardingPage.getByTestId("fill-my-owner-id").click();
-    await onboardingPage.getByTestId("fill-my-user-id").click();
-    assert.equal(
-      await onboardingPage.getByPlaceholder("个人或组织的数字 ID").inputValue(),
-      "4242"
-    );
-    assert.equal(await onboardingPage.getByPlaceholder("成员的 GitHub 数字 ID").inputValue(), "4242");
-    await onboardingPage.getByTestId("add-member-btn").click();
-    await onboardingPage.getByText(/已添加。完成成员和仓库添加后/).waitFor();
-    await onboardingPage.getByPlaceholder("安装后地址栏末尾的数字").fill("9001");
-    await onboardingPage.getByPlaceholder("GitHub 仓库的数字 ID").fill("7001");
-    await onboardingPage.getByTestId("add-repo-btn").click();
-    await onboardingPage.getByText("✓ 已添加 1 个仓库").waitFor();
-    assert.equal(await onboardingPage.getByText("✓ 本人账号已加入").count(), 1);
-
-    // Leave unsaved drafts in every input before walking backward.
-    await onboardingPage.getByPlaceholder("个人或组织的数字 ID").fill("4244");
-    await onboardingPage.getByPlaceholder("成员的 GitHub 数字 ID").fill("4243");
-    await onboardingPage.getByPlaceholder("安装后地址栏末尾的数字").fill("9002");
-    await onboardingPage.getByPlaceholder("GitHub 仓库的数字 ID").fill("7002");
-
-    await step2Prev.click();
-    await onboardingPage.getByTestId("onboarding-install-link").waitFor();
-    assert.equal(await onboardingPage.getByTestId("hub-admissions").count(), 0);
-    await onboardingPage.getByTestId("onboarding-step-1-next").click();
-    await onboardingPage.getByTestId("hub-admissions").waitFor();
-    assert.equal(await onboardingPage.getByPlaceholder("个人或组织的数字 ID").inputValue(), "4244");
-    assert.equal(await onboardingPage.getByPlaceholder("成员的 GitHub 数字 ID").inputValue(), "4243");
-    assert.equal(
-      await onboardingPage.getByPlaceholder("安装后地址栏末尾的数字").inputValue(),
-      "9002"
-    );
-    assert.equal(await onboardingPage.getByPlaceholder("GitHub 仓库的数字 ID").inputValue(), "7002");
-    assert.equal(await onboardingPage.getByText("✓ 本人账号已加入").count(), 1);
-    assert.equal(await onboardingPage.getByText("✓ 已添加 1 个仓库").count(), 1);
-
-    await onboardingPage.getByTestId("onboarding-step-2-next").click();
-    const step3Prev = onboardingPage.getByTestId("onboarding-step-3-prev");
-    const syncButton = onboardingPage.getByTestId("onboarding-sync-btn");
-    await step3Prev.waitFor();
-    await syncButton.waitFor();
-    assert.equal(await onboardingPage.getByRole("button", { name: "上一步", exact: true }).count(), 1);
-    const desktopStep3Prev = await step3Prev.boundingBox();
-    const desktopSync = await syncButton.boundingBox();
-    assert.ok(desktopStep3Prev && desktopSync);
-    assert.ok(desktopStep3Prev.x < desktopSync.x, "Step 3 previous action should precede sync");
-    assert.ok(Math.abs(desktopStep3Prev.y - desktopSync.y) < 2);
-    await step3Prev.click();
-    await onboardingPage.getByTestId("hub-admissions").waitFor();
-    assert.equal(await onboardingPage.getByPlaceholder("个人或组织的数字 ID").inputValue(), "4244");
-    assert.equal(await onboardingPage.getByPlaceholder("成员的 GitHub 数字 ID").inputValue(), "4243");
-    assert.equal(
-      await onboardingPage.getByPlaceholder("安装后地址栏末尾的数字").inputValue(),
-      "9002"
-    );
-    assert.equal(await onboardingPage.getByPlaceholder("GitHub 仓库的数字 ID").inputValue(), "7002");
-    assert.equal(await onboardingPage.getByText("✓ 已添加 1 个仓库").count(), 1);
-
-    await onboardingPage.setViewportSize({ width: 375, height: 812 });
-    const onboardingTheme = onboardingPage.getByRole("radiogroup", { name: "主题模式" });
-    for (const themeName of ["light", "dark"]) {
-      await onboardingTheme
-        .getByRole("radio", { name: themeName === "light" ? /浅色模式/ : /深色模式/ })
-        .click();
-      await onboardingPage.waitForFunction(
-        (theme) => document.documentElement.dataset.theme === theme,
-        themeName
-      );
-      const metrics = await onboardingPage.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth
-      }));
-      assertNoHorizontalOverflow(metrics, `onboarding step 2 ${themeName}`);
-      for (const testId of ["onboarding-step-2-prev", "onboarding-step-2-next"]) {
-        const box = await onboardingPage.getByTestId(testId).boundingBox();
-        assert.ok(box && box.x >= 0 && box.x + box.width <= metrics.innerWidth + 1);
+        const metrics = await ownerPage.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth
+        }));
+        assertNoHorizontalOverflow(metrics, `${panelNav} ${themeName}`);
       }
     }
-    await onboardingPage.getByTestId("onboarding-step-2-next").click();
-    await onboardingPage.getByTestId("onboarding-sync-btn").waitFor();
-    for (const themeName of ["light", "dark"]) {
-      await onboardingTheme
-        .getByRole("radio", { name: themeName === "light" ? /浅色模式/ : /深色模式/ })
-        .click();
-      await onboardingPage.waitForFunction(
-        (theme) => document.documentElement.dataset.theme === theme,
-        themeName
-      );
-      const metrics = await onboardingPage.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth
-      }));
-      assertNoHorizontalOverflow(metrics, `onboarding step 3 ${themeName}`);
-      for (const testId of ["onboarding-step-3-prev", "onboarding-sync-btn"]) {
-        const box = await onboardingPage.getByTestId(testId).boundingBox();
-        assert.ok(box && box.x >= 0 && box.x + box.width <= metrics.innerWidth + 1);
-      }
-    }
-    assert.equal(onboardingErrors.length, 0, `Onboarding page errors: ${onboardingErrors.join("; ")}`);
-    assert.ok(onboardingDialogs.length >= 2, "Expected confirmation dialogs while adding admissions");
-    await onboardingContext.close();
+    assert.equal(ownerErrors.length, 0, `Owner page errors: ${ownerErrors.join("; ")}`);
+    await ownerContext.close();
+    // Restore mode for subsequent tests
+    hub._testing.setHubMode("approval", true);
 
     // 8c. First-run setup wizard: previous-step actions on every step after step 1.
     setupProxy = createHttpsProxy(webPort);

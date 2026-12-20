@@ -295,12 +295,15 @@ try {
   actor = owner;
   phase = "verified owner";
   await button("验证 GitHub 账号").click();
+  await page.getByTestId("access-mode-option-approval").click();
   await page.getByTestId("setup-enter-btn").click();
-  const panel = page.getByTestId("onboarding-heading");
-  await panel.waitFor();
-  assert.equal(await page.getByRole("navigation", { name: "看板导航" }).count(), 0);
-  await page.getByTestId("onboarding-step-1-next").click();
-  await page.getByTestId("hub-admissions").waitFor();
+  await page.getByTestId("panel-home").waitFor();
+  await page.getByTestId("hub-role-badge").filter({ hasText: "站长" }).waitFor();
+  await page.getByTestId("hub-mode-badge").filter({ hasText: "审批模式" }).waitFor();
+  await page.getByTestId("nav-home").waitFor();
+  await page.getByTestId("nav-usage").waitFor();
+  await page.getByTestId("nav-my-repos").waitFor();
+  await page.getByTestId("nav-site-admin").waitFor();
   assert.deepEqual(
     (await admin()).map((row) => row.github_id),
     [owner.id],
@@ -309,7 +312,7 @@ try {
   phase = "restart without operator token";
   await restart({ TONGQI_SETUP_KEY: env.TONGQI_SETUP_KEY });
   await page.reload();
-  await panel.waitFor();
+  await page.getByTestId("panel-home").waitFor();
   await checkStorage();
   phase = "normal GitHub login";
   const loggedOut = page.waitForResponse(origin + "/v1/logout");
@@ -320,7 +323,8 @@ try {
   await button("使用 GitHub 登录").click();
   // Step 2 keeps OAuth open for authenticated GitHub identities. An account
   // without repository grants still reaches the dashboard with an empty state.
-  await page.getByTestId("user-menu-trigger").waitFor();
+  await page.getByTestId("home-empty-state").waitFor();
+  await page.getByTestId("hub-role-badge").filter({ hasText: "访客" }).waitFor();
   const guestLoggedOut = page.waitForResponse(origin + "/v1/logout");
   await page.getByTestId("user-menu-trigger").click();
   await page.getByTestId("user-menu-signout").click();

@@ -8,7 +8,7 @@ import {
   LockClosed20Regular,
   Open16Regular
 } from "@fluentui/react-icons";
-import { callV1 } from "@/lib/api";
+import { callV1, formatErrorForUser } from "@/lib/api";
 import type { StoredUserAuth } from "@/lib/storage";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
@@ -55,10 +55,10 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
         cancel.current();
         setBusy(true);
         try {
-          if (!data.code) throw Error();
+          if (!data.code) throw Error("未收到 GitHub 授权码，请重新登录。");
           onAuthenticated(await callV1("finish_github_login", { state, binding, code: data.code }));
-        } catch {
-          setMessage("登录未完成，请核对本站邀请和 GitHub 账号后重新授权。");
+        } catch (err) {
+          setMessage(formatErrorForUser(err) || "登录未完成，请重新发起 GitHub 授权。");
         } finally {
           setBusy(false);
         }
@@ -129,7 +129,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
             登录同契
           </Title2>
           <Body1 className="tq-secondary" style={{ lineHeight: 1.65 }}>
-            使用受邀的 GitHub 账号登录，查看你有权参与的项目。
+            使用 GitHub 账号登录同契，进入你的工作台查看已授权的协作仓库。
           </Body1>
         </div>
 

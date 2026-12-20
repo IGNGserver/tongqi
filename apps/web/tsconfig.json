@@ -30,6 +30,9 @@
       "@tongqi/protocol/v1": [
         "../../packages/protocol/v1.ts"
       ],
+      "@tongqi/protocol/access": [
+        "../../packages/protocol/access.ts"
+      ],
       "zod": [
         "./node_modules/zod"
       ]

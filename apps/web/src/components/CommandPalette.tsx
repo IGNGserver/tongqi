@@ -19,6 +19,7 @@ import {
   Laptop20Regular,
   Search20Regular,
   Settings20Regular,
+  ShieldCheckmark20Regular,
   SignOut20Regular,
   TaskListSquareLtr20Regular,
   Warning20Regular,
@@ -39,6 +40,8 @@ export interface CommandPaletteProps {
   selectedProjectId: string | null;
   context: Context | null;
   authToken: string;
+  canViewMyRepos?: boolean;
+  canManageSite?: boolean;
   onSelectProject: (projectId: string) => void;
   onNavigate: (section: NavSection) => void;
   onSelectTask: (taskId: string) => void;
@@ -126,6 +129,8 @@ export function CommandPalette({
   selectedProjectId,
   context,
   authToken,
+  canViewMyRepos = false,
+  canManageSite = false,
   onSelectProject,
   onNavigate,
   onSelectTask,
@@ -344,7 +349,69 @@ export function CommandPalette({
       ? context.messages.filter((m) => m.needsReply).length
       : undefined;
 
-    // 1. Pages (only when user has projects)
+    // 1. Hub 4-section pages (always available to signed-in users)
+    const hubNavDefs: Array<{
+      section: NavSection;
+      label: string;
+      subtitle: string;
+      keywords: string;
+      icon: React.ReactNode;
+    }> = [
+      {
+        section: "home",
+        label: "首页",
+        subtitle: "查看中枢身份、访问模式与可用仓库",
+        keywords: "home hub dashboard 首页 仪表盘 仓库",
+        icon: <Home20Regular aria-hidden style={ICON_STYLE} />
+      },
+      {
+        section: "usage",
+        label: "使用设置",
+        subtitle: "MCP 接入地址、令牌创建/轮换/吊销与 CLI 登录码",
+        keywords: "usage mcp token settings 使用设置 令牌 接入 cli",
+        icon: <Key20Regular aria-hidden style={ICON_STYLE} />
+      },
+      ...(canViewMyRepos
+        ? [
+            {
+              section: "my-repos" as NavSection,
+              label: "我的仓库",
+              subtitle: "绑定仓库与管理黑白名单、最低角色层级",
+              keywords: "my repos policy whitelist blacklist 我的仓库 绑定 白名单 黑名单 规则",
+              icon: <Folder20Regular aria-hidden style={ICON_STYLE} />
+            }
+          ]
+        : []),
+      ...(canManageSite
+        ? [
+            {
+              section: "site-admin" as NavSection,
+              label: "站点管理",
+              subtitle: "访问模式、用户角色、迁移对账与站长设置",
+              keywords: "site admin mode users migration owner 站点管理 访问模式 用户 迁移 站长",
+              icon: <ShieldCheckmark20Regular aria-hidden style={ICON_STYLE} />
+            }
+          ]
+        : [])
+    ];
+
+    for (const def of hubNavDefs) {
+      items.push({
+        id: `nav-${def.section}`,
+        group: "nav",
+        groupLabel: "页面",
+        label: def.label,
+        subtitle: def.subtitle,
+        keywords: def.keywords,
+        icon: def.icon,
+        action: () => {
+          onNavigate(def.section);
+          handleClose();
+        }
+      });
+    }
+
+    // 1b. Project pages (only when user has projects)
     if (projects.length > 0) {
       const navDefs: Array<{
         section: NavSection;
@@ -625,6 +692,9 @@ export function CommandPalette({
 
     return items;
   }, [
+    authToken,
+    canManageSite,
+    canViewMyRepos,
     context,
     handleClose,
     handleIssueCliCode,
