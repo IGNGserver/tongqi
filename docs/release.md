@@ -26,8 +26,8 @@ curl -fsS http://127.0.0.1:3000/health
 ## 首次打开面板
 
 1. 用受信任的 HTTPS 域名将站点根路径代理到 Web，保留 `Host`、`Origin`、WebSocket 升级头、GitHub 签名头和原始正文。限制面板和回调访问，让 GitHub 能访问 `/hooks/github/app`。关闭代理的回调查询串、请求头、请求体及响应体日志。
-2. 在浏览器打开这个 HTTPS 站点。通过私有编辑器查看 `.env`（外部 MySQL 用 `.env.external`），只把 `TONGQI_SETUP_TOKEN` 的值输入本站向导。用将担任管理员的 GitHub 个人账号注册 App，再用同一账号登录。详见[同包首次安装与故障处理](github-login.md#首次安装)。
-3. 确认进入中枢并显示“中枢管理员”。此时可从环境文件移除 `TONGQI_SETUP_TOKEN`，用原参数重新执行 Compose 的 `up --no-build --wait`。**保留 `TONGQI_SETUP_KEY` 并与数据库分开备份**，否则重启后无法解密 App 凭据。仓库仍须单独安装、邀请和批准。
+2. 在浏览器打开这个 HTTPS 站点。通过私有编辑器查看 `.env`（外部 MySQL 用 `.env.external`），只把 `TONGQI_SETUP_TOKEN` 的值输入本站向导。用将担任站长的 GitHub 个人账号注册 App，再用同一账号登录；全新库在向导第 4 步选择初始访问模式（公开/审批/纯私有）。详见[同包首次安装与故障处理](github-login.md#首次安装)。
+3. 确认进入中枢，首页身份条显示“站长”与所选访问模式。此时可从环境文件移除 `TONGQI_SETUP_TOKEN`，用原参数重新执行 Compose 的 `up --no-build --wait`。**保留 `TONGQI_SETUP_KEY` 并与数据库分开备份**，否则重启后无法解密 App 凭据。仓库由 GitHub 所有者/管理员在「我的仓库」绑定（须通过 GitHub 校验），或沿用旧版逐仓批准；站点角色、策略与黑白名单在「站点管理」「我的仓库」维护。
 
 GitHub 是唯一的人类登录方式。向导无需 `compose.github.yaml`。已使用只读 JSON 配置的实例继续保留原 `TONGQI_GH_CONFIG_FILE` 和覆盖文件，无需安装密钥。内置数据库使用 `docker compose -f compose.yaml -f compose.github.yaml up --no-build --wait`。同一站点不要混用两种配置。健康检查通过只证明服务可达，仍需单独核验登录和投递。
 
@@ -55,6 +55,7 @@ curl -fsS http://127.0.0.1:3000/health
 2. 下载并校验目标版本，解压到新目录。使用原项目名和同一份私有 `.env`，不要重新生成数据库口令，不要新建一套数据卷。包内默认项目名始终是 `tongqi`；之前显式使用 `-p` 的，也要传原值。
 3. 在新目录运行 `docker compose --env-file /绝对路径/.env pull`，再以同一个 `--env-file` 运行 `up --no-build --wait --wait-timeout 420`。核对 Web `/health` 和日志。若启用了 JSON 配置或其他自定义覆盖，在 pull 和 up 都保留旧的参数。向导配置的实例必须使用与数据库匹配的原始 `TONGQI_SETUP_KEY`。
 4. 单纯换回应用镜像不能撤销数据库迁移。只有版本说明明确允许旧应用使用新库时，才可保留数据并用旧版 Compose 回退。如果不兼容，停应用、保存当前数据以便排查，先把升级前备份恢复到一个隔离数据库并核验，再切回旧版。不要盲目降级 MySQL 或覆盖正在运行的库。
+5. 升级到包含 `008_access_model.sql` 的版本（006/007 → 008）时，除本节通用备份与升级步骤外，升级前预检、启动迁移行为、SQL 校验、对账、`cutover`、回滚到 `dual_read` 与旧版程序回退按[008 迁移与回滚手册](access-model-runbook.md)执行。008 只新增表、不修改或删除旧表与兼容表；回滚窗口内不要删除 `hub_users`、`hub_repositories`、`hub_proofs`、`hub_policy` 或 008 新表，回滚到旧版程序前需先停写、导出并对齐 cutover 后的用户与 ACL 变更并吊销 MCP 令牌。
 
 自带数据库的备份示例（从实际部署目录运行，按实际参数补上 `--env-file`／`-p`；不要让空文件冒充成功的备份）：
 

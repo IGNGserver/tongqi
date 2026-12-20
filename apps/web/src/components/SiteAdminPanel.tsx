@@ -211,6 +211,9 @@ export function SiteAdminPanel({
       setNotice(
         `已将 ${target.login ? `@${target.login}` : target.githubId} 的中枢角色更新为「${HUB_ROLE_META[nextRole].label}」。`
       );
+      // Changing your own role must refresh capabilities/nav immediately instead
+      // of waiting for a manual reload.
+      if (target.userId === session?.user.userId) await onSessionRefresh();
     } catch (err) {
       setError(formatErrorForUser(err, [token]));
     } finally {
@@ -236,6 +239,9 @@ export function SiteAdminPanel({
         prev.map((u) => (u.userId === target.userId ? { ...u, enabled: updated.enabled } : u))
       );
       setNotice(nextEnabled ? `已恢复账号 ${display}。` : `已停用账号 ${display} 并吊销其令牌。`);
+      // Self-disable revokes the login grant; refresh so the disabled screen
+      // replaces the now-invalid dashboard instead of showing stale actions.
+      if (target.userId === session?.user.userId) await onSessionRefresh();
     } catch (err) {
       setError(formatErrorForUser(err, [token]));
     } finally {

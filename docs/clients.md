@@ -15,26 +15,26 @@ export TONGQI_REPO=fixture/atlas
 tongqi doctor
 ```
 
-两人各自通过面板注册，示例用户名为 `atlas_owner` 和 `atlas_dev`。在各自终端输入对应用户名和密码。也可在注册开放时将下方 login 替换为 register。密码经标准输入传递，关闭 shell 跟踪，不将凭据粘进命令或配置。
+**1. 在 Web 用 GitHub 登录。** 站点需先完成首次安装（见 [GitHub 登录与迁移](github-login.md)）。两位成员各自打开 Web 面板，选择“使用 GitHub 登录”，完成 OAuth 后进入看板；任何通过 GitHub 验证的账号都能登录，默认角色由站点访问模式决定（`public` 为普通用户，`approval`/`private` 为访客）。示例中 `atlas_owner` 担任站长或中枢管理员，`atlas_dev` 为普通用户/访客；已有管理员/站长可直接登录既有站点。
+
+**2. 绑定仓库并授权。** 仓库的 GitHub 所有者或管理员在「我的仓库 → 绑定新仓库」按三步引导填写 `fixture/atlas` 的仓库全名、安装 ID、仓库 ID；`public`/`approval` 下普通用户及以上可绑定，`private` 下仅站长可绑定。新绑定默认 `min_role=user`（旧库回填的仓库为 `whitelist_only`）。让 `atlas_dev` 可协作：
+
+- 在 GitHub 把 `atlas_dev` 加为仓库协作者（`push`/`triage` 同步为项目 `developer`，`admin`/`maintain` 同步为项目 `admin`）；或
+- 由仓库管理者在「我的仓库」把 `atlas_dev` 的 GitHub 数字 ID 加入白名单（访客需白名单；新绑定默认 `min_role=user` 下普通用户及以上本就可访问）；需要限制访问时提高 `min_role`（`whitelist_only` 最严格）或加入黑名单。规则顺序为黑名单 > 白名单 > 最低角色层级，详见[访问模式、站点角色与仓库规则](access-model.md)。
+
+**3. 生成 CLI 登录码并兑换。** 每位成员在自己的浏览器打开「使用设置」，点击“获取命令行一次性登录码”（60 秒内有效、仅一次；重复生成替换旧码）。在可信终端关闭 shell 跟踪后经标准输入提交，不把码放进命令参数、日志或共享配置：
 
 ```bash
 set +x
-read -r -p '用户名 ' account
-read -rs -p '密码 ' pass
+read -rs -p '一次性登录码 ' code
 printf '\n'
-printf '%s\n' "$pass" | tongqi login --username "$account" --password-stdin
-unset pass
+printf '%s\n' "$code" | tongqi login --code-stdin
+unset code
 ```
 
-所有者创建项目、绑定仓库并添加已注册的开发者。若已在 Web 创建，先用 `tongqi projects` 和 `tongqi project use` 选中，跳过已执行步骤。
+兑换后是独立的人类登录，令牌保存在私有状态目录的 `user.json`；`tongqi logout` 可注销。旧版的密码注册/登录与 `tongqi project create`、`tongqi repo add`、`tongqi member set` 已停用：项目与仓库在 Web 绑定，项目角色由 GitHub 协作者权限同步，站点角色由「站点管理」维护。
 
-```bash
-tongqi project create atlas-lab
-tongqi repo add "$TONGQI_REPO"
-tongqi member set atlas_dev developer
-```
-
-开发者执行 `tongqi project use atlas-lab`。如有重名，用项目 ID 代替名称。两边均用 `tongqi context --json` 核对 project.projectId、角色和仓库。
+**4. 选择项目。** 两位成员分别执行 `tongqi projects` 与 `tongqi project use <projectId>`（如有重名或同名项目，用项目 ID；示例项目 `fixture/atlas` 由绑定生成）。两边均用 `tongqi context --json` 核对 `project.projectId`、角色和仓库；访问被拒绝时先确认站点模式、站点角色、仓库策略/白名单以及 GitHub 协作者关系。
 
 ## 独立会话与 Git 报备
 
@@ -82,5 +82,5 @@ tongqi task progress --progress testing --note 联调中
 ## 验收范围
 
 - 在 README 的一次性测试脚本前设置 `TONGQI_TEST_CODEX=1` 可使用 PATH 中的 Codex App Server 读取独立 CODEX_HOME 的片段并列出工具。设置 `TONGQI_TEST_DSH_ROOT` 为已安装的受信任 DSH 软件包根目录时，用该包的 YAML 解析器和 dsh-mcp-client 的 Config、probeServer 完成协商和工具发现。设置 `TONGQI_TEST_OPENCODE=1` 可使用 PATH 中的 OpenCode 按同契生成的原片段连接 MCP。OpenCode 2.0.18 冷启动时首次 `mcp list` 可能为空；测试会短暂等待并确认 `tongqi` 已连接。三项均使用临时 HOME 与合成项目，不启动模型，不访问已有配置。
-- 独立真机验收需要两台不同设备、两个测试成员、独立 Git 工作区与各自的 Harness 配置。通过受控 HTTPS/WSS 入口核对两个 Agent 和同一 Harness 的并行对话身份。在实际对话中分别发现和调用工具，检查私信隔离、提交钩子、同文件提醒、异目录并行、依赖与交接。切断一端实际网络并测试短断与超过 90 秒的长断，核对游标续读、补报、预约失效与手动认领。撤销成员或 Agent 后确认已开的订阅关闭、HTTP 与 MCP 拒绝，另一成员继续工作。重启客户端与同一测试数据卷后确认任务、契约和审计可恢复。
+- 独立真机验收需要两台不同设备、两个测试成员、独立 Git 工作区与各自的 Harness 配置。通过受控 HTTPS/WSS 入口核对两个 Agent 和同一 Harness 的并行对话身份。在实际对话中分别发现和调用工具，检查私信隔离、提交钩子、同文件提醒、异目录并行、依赖与交接。切断一端实际网络并测试短断与超过 90 秒的长断，核对游标续读、补报、预约失效与手动认领。撤销仓库访问（移出白名单、加入黑名单、提高 `min_role`、降级角色或停用账号）或撤销 Agent 后，确认已开的订阅关闭、HTTP 与 MCP 拒绝，另一成员继续工作。重启客户端与同一测试数据卷后确认任务、契约和审计可恢复。
 - GitHub 托管端需单独授权与隔离测试仓库，见[安装、真实投递和漏投复验](github.md)。仅记录脱敏的结果与计数。

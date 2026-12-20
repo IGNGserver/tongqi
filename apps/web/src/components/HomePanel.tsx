@@ -125,7 +125,7 @@ export function HomePanel({
         ? "当前为「纯私有」模式，仅站长可绑定新仓库。你可在「站点管理」调整访问模式，或等待仓库管理员授权。"
         : "当前为「纯私有」模式，仅站长可绑定新仓库。请把你的 GitHub ID 发给仓库管理员以加入白名单。";
     }
-    return "当前为「审批模式」，访客暂不可添加新仓库。请将你的 GitHub ID 发给站长或中枢管理员申请升权为「普通用户」，或由仓库管理员直接将你加入白名单。";
+    return `当前为「${mode ? ACCESS_MODE_META[mode].label : "此"}」，访客暂不可添加新仓库。请将你的 GitHub ID 发给站长或中枢管理员申请升权为「普通用户」，或由仓库管理员直接将你加入白名单。`;
   })();
 
   const isEmpty = !loadingRepos && !reposError && repos.length === 0;

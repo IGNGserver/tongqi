@@ -8,7 +8,7 @@
 
 ## 功能范围
 
-- **身份与接入**：`register` / `login` / `logout` / `projects` / `project create|use` / `member set` / `repo add` / `agent issue|revoke|list`，对应协议 v1 的身份操作。
+- **身份与接入**：`login --code-stdin` / `logout` / `projects` / `project list|use` / `agent issue|revoke|list`。人类仅通过 GitHub 登录：先在 Web 面板完成 GitHub OAuth，再在「使用设置」生成一次性 CLI 登录码（60 秒、一次有效），通过标准输入兑换；旧 `register` / 密码 `login` / `project create` / `repo add` / `member set` 已停用，项目/仓库绑定、站点角色、仓库策略与黑白名单在 Web 的「我的仓库」「站点管理」中维护（见 [docs/clients.md](../../docs/clients.md) 与 [docs/access-model.md](../../docs/access-model.md)）。
 - **会话**：`session open|list|use|status|run`。每个对话调用一次 `session open` 创建独立 session token；`session run -- <harness 命令>` 打开会话、把非秘密的 `TONGQI_STATE_DIR`、`TONGQI_URL`、`TONGQI_SESSION` 注入子进程、在子进程运行期间周期心跳（默认 30 秒），退出或收到信号时停止心跳并给出恢复提示；不自动 finish/handoff/claim。
 - **心跳与恢复**：`heartbeat [--loop] [--parent-pid]`；`recover` 严格按契约先 `heartbeat` 再 `get_context` 核实任务归属，不调用 `claim_task`；报告 `recovered` / `lease_expired` / `task_not_owned` / `task_not_found` / `session_recovered_no_task`，`autoReclaimed=false`。
 - **任务协作**：`task start|claim|handoff|scope|progress|conflicts|deps|contract|message|finish|merge`，覆盖协议全部协调操作；`planned`/`actual` 全量替换；`--from-git` 可从 Git 提交范围/工作树生成仓库相对 `file` scope；scope 路径按协议正则本地校验。
@@ -23,12 +23,12 @@
 
 ## 凭据与热路径保护
 
-- 密码只能来自 `--password-stdin` 或环境 `TONGQI_PASSWORD`；**没有 `--password` 参数**，不得放进 argv/URL/日志。
+- 一次性登录码只能来自 Web「使用设置」，只从标准输入读取，**没有命令行参数或环境变量入口**，不得放进 argv/URL/日志；兑换后的人类登录令牌保存在私有状态目录（`user.json`，权限 600），`tongqi logout` 注销服务端登录及其派生会话。
 - 本地状态默认位于 `<git-dir>/tongqi`（可用 `--state-dir` 或 `TONGQI_STATE_DIR` 指定私有目录，如已停用全局 git 配置时的独立状态目录）；目录权限 700，凭据/配置文件权限 600，写入使用私有临时文件 + rename；读取时若文件/目录是符号链接或非普通文件则拒绝，过宽权限自动收紧。
 - 每个用户/Agent/会话凭据各自一个文件（`user.json`、`agents/<id>.json`、`sessions/<id>.json`），token 不出现在 CLI 成功输出或错误中，也不在 `config.json` 中；`--json` 的登录/签发/开会话输出只含 ID、元数据和 `credentialStored: true`。
 - 每个凭据记录签发时的 `baseUrl`；切换服务器后旧凭据不会被发送到新地址，会报 `SERVER_MISMATCH`。
 - 收到 HTTP 401（或 WS 4401、MCP 401）时只删除被拒绝的那个凭据并提示 `local ... credential discarded`；403 不丢弃。
-- 重试策略：只有只读操作、heartbeat 和带 `requestId` 的写入会重试（最多 3 次，复用同一请求体/`requestId`，不生成新 ID）；`register`、`login`、`create_project`、`issue_agent`、`open_session` 绝不自动重试。401/403/4xx 不重试。
+- 重试策略：只有只读操作、heartbeat 和带 `requestId` 的写入会重试（最多 3 次，复用同一请求体/`requestId`，不生成新 ID）；`login`（登录码兑换）、`issue_agent`、`open_session` 绝不自动重试。401/403/4xx 不重试。
 - 终端人类可读输出会对消息文本、任务标题、项目名等非可信字段做控制字符转义；消息/上下文永远只作为数据展示，不当作指令。
 
 登出会撤销服务端用户登录及其派生会话。task merge 仅记录合入事实，必须在未选择会话或 Agent 的人类终端使用 owner/admin 登录。项目管理操作不通过 MCP 暴露。
