@@ -134,6 +134,15 @@ try {
       }
     });
   });
+  phase = "root cache policy";
+  const root = await fetch(`http://127.0.0.1:${port}/`);
+  assert.equal(root.status, 200);
+  const cacheControl = root.headers.get("cache-control") ?? "";
+  await root.text();
+  // The shell references build-specific chunk hashes. Caching it across a
+  // release leaves browsers and proxies stuck on missing old chunks.
+  assert.match(cacheControl, /(?:^|,)\s*no-store(?:\s*,|$)/i, cacheControl);
+  assert.doesNotMatch(cacheControl, /s-maxage/i, cacheControl);
   // Terminate HTTPS on loopback like an operator's reverse proxy. No key files.
   const pair = execFileSync(
     "openssl",
