@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Body1, Spinner } from "@fluentui/react-components";
 import { callV1 } from "@/lib/api";
+import { AppInitSkeleton } from "@/components/BentoSkeleton";
 import { SetupView } from "@/components/SetupView";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
 import {
@@ -24,18 +24,8 @@ export default function HomePage() {
 
   if (!hydrated) {
     return (
-      <main
-        id="main-content"
-        style={{
-          minHeight: "100vh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 10
-        }}
-      >
-        <Spinner size="small" />
-        <Body1>正在初始化同契协作看板…</Body1>
+      <main id="main-content">
+        <AppInitSkeleton />
       </main>
     );
   }

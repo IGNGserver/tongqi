@@ -17,7 +17,12 @@ import {
   Subtitle2,
   Textarea
 } from "@fluentui/react-components";
-import { DocumentText20Regular } from "@fluentui/react-icons";
+import {
+  Add20Regular,
+  BranchCompare20Regular,
+  CheckmarkCircle20Regular,
+  DocumentText20Regular
+} from "@fluentui/react-icons";
 import type { Context, Contract, Task } from "@/lib/protocol";
 import {
   canRecordMerge,
@@ -138,11 +143,29 @@ export function DependenciesContractsView({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+      <Card
+        className="tq-card"
+        style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
+      >
+        <div
+          className="tq-section-head"
+          style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
+        >
           <div>
-            <Subtitle2 as="h2">合并前置依赖与阻断矩阵</Subtitle2>
-            <Caption1 style={{ color: "var(--colorNeutralForeground3)", display: "block" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <BranchCompare20Regular style={{ color: "var(--tq-accent)" }} />
+              <Subtitle2 as="h2">合并前置依赖与阻断矩阵</Subtitle2>
+              <Badge appearance="tint" color="informative" className="tq-tabular">
+                {context.tasks.length}
+              </Badge>
+            </div>
+            <Caption1
+              style={{
+                color: "var(--tq-text-muted, var(--colorNeutralForeground3))",
+                display: "block",
+                marginTop: 4
+              }}
+            >
               blockers 为尚未合入的直接前置任务：仅挡住 record_merge（记录合入），不阻断下游并行开发；PR 绑定不等于已合入。
             </Caption1>
           </div>
@@ -150,7 +173,7 @@ export function DependenciesContractsView({
         <Divider />
 
         {context.tasks.length === 0 ? (
-          <Body1 style={{ color: "var(--colorNeutralForeground3)" }}>暂无任务。</Body1>
+          <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>暂无任务。</Body1>
         ) : (
           <div className="tq-table-wrap">
             <table className="tq-table">
@@ -177,17 +200,17 @@ export function DependenciesContractsView({
                           size="small"
                           appearance="transparent"
                           onClick={() => onSelectTask(task.taskId)}
-                          style={{ padding: 0 }}
+                          style={{ padding: 0, fontWeight: 600 }}
                         >
                           {task.title}
                         </Button>
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <Badge appearance="filled" color={PROGRESS_META[task.progress].color}>
+                          <Badge appearance="tint" color={PROGRESS_META[task.progress].color}>
                             {PROGRESS_META[task.progress].label}
                           </Badge>
-                          <Badge appearance="outline" color={CHECKS_META[task.checks].color}>
+                          <Badge appearance="tint" color={CHECKS_META[task.checks].color}>
                             {CHECKS_META[task.checks].label}
                           </Badge>
                           <Badge appearance="tint" color={MERGE_META[task.merge].color}>
@@ -197,7 +220,7 @@ export function DependenciesContractsView({
                       </td>
                       <td>
                         {task.dependsOn.length === 0 ? (
-                          <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>无前置</Caption1>
+                          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>无前置</Caption1>
                         ) : (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                             {task.dependsOn.map((depId) => {
@@ -205,7 +228,7 @@ export function DependenciesContractsView({
                               return (
                                 <Badge
                                   key={depId}
-                                  appearance="outline"
+                                  appearance="tint"
                                   color={dep?.merge === "merged" ? "success" : "warning"}
                                 >
                                   {dep?.title ?? depId.slice(0, 8)} (
@@ -224,7 +247,7 @@ export function DependenciesContractsView({
                         ) : (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                             {task.blockers.map((bId) => (
-                              <Badge key={bId} appearance="filled" color="warning">
+                              <Badge key={bId} appearance="tint" color="warning">
                                 等待：{tasksById.get(bId)?.title ?? bId.slice(0, 8)}
                               </Badge>
                             ))}
@@ -236,6 +259,7 @@ export function DependenciesContractsView({
                           <Button
                             size="small"
                             appearance="primary"
+                            icon={<CheckmarkCircle20Regular />}
                             disabled={busy}
                             onClick={() => void onRecordMerge(task.taskId)}
                           >
@@ -260,18 +284,31 @@ export function DependenciesContractsView({
         )}
       </Card>
 
-      <div className="tq-two-col">
-        <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <DocumentText20Regular />
-            <Subtitle2 as="h2">共享契约台账（{context.contracts.length}）</Subtitle2>
+      <div className="tq-bento-grid">
+        <Card
+          className="tq-card tq-col-7"
+          style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
+        >
+          <div>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <DocumentText20Regular style={{ color: "var(--tq-accent)" }} />
+              <Subtitle2 as="h2" className="tq-tabular">
+                共享契约台账（{context.contracts.length}）
+              </Subtitle2>
+            </div>
+            <Caption1
+              style={{
+                color: "var(--tq-text-muted, var(--colorNeutralForeground3))",
+                display: "block",
+                marginTop: 4
+              }}
+            >
+              由上游任务维护，key 在项目内唯一；下游任务通过 dependsOn 引用对应上游任务。
+            </Caption1>
           </div>
-          <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
-            由上游任务维护，key 在项目内唯一；下游任务通过 dependsOn 引用对应上游任务。
-          </Caption1>
           <Divider />
           {context.contracts.length === 0 ? (
-            <Body1 style={{ color: "var(--colorNeutralForeground3)" }}>
+            <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
               尚未登记共享契约。跨任务改动共享 API / 数据结构前建议先登记契约。
             </Body1>
           ) : (
@@ -282,10 +319,9 @@ export function DependenciesContractsView({
                 return (
                   <div
                     key={c.key}
+                    className="tq-inner-surface"
                     style={{
-                      border: "1px solid var(--colorNeutralStroke2)",
-                      borderRadius: 8,
-                      padding: 12,
+                      padding: 14,
                       display: "flex",
                       flexDirection: "column",
                       gap: 6
@@ -296,7 +332,7 @@ export function DependenciesContractsView({
                         <Body2 className="mono">
                           <strong>{c.key}</strong>
                         </Body2>
-                        <Badge appearance="filled" color="brand">
+                        <Badge appearance="tint" color="brand" className="tq-tabular">
                           v{c.version}
                         </Badge>
                         {ownerTask ? (
@@ -311,28 +347,28 @@ export function DependenciesContractsView({
                         ) : null}
                       </div>
                       {canEditThis ? (
-                        <Button size="small" appearance="outline" onClick={() => loadForEdit(c)}>
+                        <Button size="small" appearance="outline" className="tq-tabular" onClick={() => loadForEdit(c)}>
                           基于 v{c.version} 修订
                         </Button>
                       ) : null}
                     </div>
-                    <Caption1>
+                    <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
                       <strong>变更前：</strong>
                       {c.before}
                     </Caption1>
-                    <Caption1>
+                    <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
                       <strong>变更后：</strong>
                       {c.after}
                     </Caption1>
-                    <Caption1>
+                    <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
                       <strong>兼容策略：</strong>
                       {c.compatibility}
                     </Caption1>
-                    <Caption1>
+                    <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
                       <strong>接口/数据样例：</strong>
-                      <span className="mono">{c.example}</span>
+                      <span className="mono tq-tabular">{c.example}</span>
                     </Caption1>
-                    <Caption1>
+                    <Caption1 style={{ color: "var(--tq-text-secondary, var(--colorNeutralForeground2))" }}>
                       <strong>契约验证证据：</strong>
                       {c.evidence}
                     </Caption1>
@@ -343,11 +379,17 @@ export function DependenciesContractsView({
           )}
         </Card>
 
-        <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <Subtitle2 as="h2">
-              {expectedVersion > 0 ? `修订共享契约（期望版本 v${expectedVersion}）` : "登记新共享契约（v0 → v1）"}
-            </Subtitle2>
+        <Card
+          className="tq-card tq-col-5"
+          style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Add20Regular style={{ color: "var(--tq-accent)" }} />
+              <Subtitle2 as="h2" className="tq-tabular">
+                {expectedVersion > 0 ? `修订共享契约（期望版本 v${expectedVersion}）` : "登记新共享契约（v0 → v1）"}
+              </Subtitle2>
+            </div>
             {expectedVersion > 0 ? (
               <Button size="small" appearance="subtle" onClick={resetForm}>
                 切换为新建
@@ -409,7 +451,7 @@ export function DependenciesContractsView({
                 <Input value={evidence} onChange={(_, d) => setEvidence(d.value)} disabled={busy} />
               </Field>
               <div>
-                <Button type="submit" appearance="primary" disabled={busy}>
+                <Button type="submit" appearance="primary" className="tq-tabular" disabled={busy}>
                   {expectedVersion > 0 ? `提交契约修订（expectedVersion=${expectedVersion}）` : "登记共享契约"}
                 </Button>
               </div>

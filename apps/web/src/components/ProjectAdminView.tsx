@@ -19,6 +19,7 @@ import {
 import {
   Copy20Regular,
   Dismiss20Regular,
+  Folder20Regular,
   Key20Regular,
   People20Regular,
   ShieldKeyhole20Regular
@@ -96,16 +97,19 @@ export function ProjectAdminView({
     }
   }
 
+  const showIntegrations = canRepo && context.repos.length > 0;
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="tq-bento-grid">
       {issuedAgentSecret ? (
         <Card
+          className="tq-card tq-col-12"
           style={{
-            padding: 16,
-            borderColor: "var(--colorPaletteDarkOrangeBorderActive)",
+            padding: 18,
+            borderColor: "var(--tq-pill-warning-fg, var(--colorPaletteDarkOrangeBorderActive))",
             display: "flex",
             flexDirection: "column",
-            gap: 10
+            gap: 12
           }}
         >
           <MessageBar intent="warning" role="alert">
@@ -117,18 +121,17 @@ export function ProjectAdminView({
             </MessageBarBody>
           </MessageBar>
           <div
+            className="tq-inner-surface"
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 8,
+              gap: 10,
               flexWrap: "wrap",
-              padding: "10px 12px",
-              borderRadius: 6,
-              background: "var(--colorNeutralBackground3)"
+              padding: "10px 14px"
             }}
           >
-            <Key20Regular />
-            <code className="mono" data-testid="issued-agent-token" style={{ flex: 1 }}>
+            <Key20Regular style={{ color: "var(--tq-pill-warning-fg, var(--colorPaletteDarkOrangeForeground1))", flexShrink: 0 }} />
+            <code className="mono tq-tabular" data-testid="issued-agent-token" style={{ flex: 1 }}>
               {issuedAgentSecret.token}
             </code>
             <Button size="small" appearance="primary" icon={<Copy20Regular />} onClick={handleCopyToken}>
@@ -149,98 +152,121 @@ export function ProjectAdminView({
         </Card>
       ) : null}
 
-      <div className="tq-two-col">
-        <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <People20Regular />
-            <Subtitle2 as="h2">成员与权限（{context.members.length}）</Subtitle2>
+      <Card
+        className="tq-card tq-col-7"
+        style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
+      >
+        <div className="tq-section-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <People20Regular style={{ color: "var(--tq-accent)" }} />
+            <Subtitle2 as="h2" className="tq-tabular">
+              成员与权限（{context.members.length}）
+            </Subtitle2>
           </div>
-          <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
-            当前角色：<strong>{ROLE_META[myRole].label}</strong> — {ROLE_META[myRole].description}。移除成员时中枢会同步撤销其本项目凭据。
+          <Badge appearance="tint" color={myRole === "owner" ? "brand" : "informative"}>
+            {ROLE_META[myRole].label}
+          </Badge>
+        </div>
+        <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
+          当前角色：<strong>{ROLE_META[myRole].label}</strong> — {ROLE_META[myRole].description}。移除成员时中枢会同步撤销其本项目凭据。
+        </Caption1>
+        <Divider />
+
+        <div className="tq-table-wrap">
+          <table className="tq-table">
+            <thead>
+              <tr>
+                <th>用户名</th>
+                <th>角色</th>
+              </tr>
+            </thead>
+            <tbody>
+              {context.members.map((m) => (
+                <tr key={m.userId}>
+                  <td>
+                    <strong>{m.username}</strong>
+                    {m.userId === currentUserId ? (
+                      <Badge appearance="tint" color="brand" size="small" style={{ marginLeft: 8 }}>
+                        我
+                      </Badge>
+                    ) : null}
+                  </td>
+                  <td>
+                    <Badge appearance="tint" color={m.role === "owner" ? "brand" : "informative"}>
+                      {ROLE_META[m.role].label} ({m.role})
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <div className="tq-col-5" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <Card className="tq-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Folder20Regular style={{ color: "var(--tq-accent)" }} />
+            <Subtitle2 as="h2" className="tq-tabular">
+              项目已登记仓库（{context.repos.length}）
+            </Subtitle2>
+          </div>
+          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
+            仓库与成员由 GitHub 同步。请在 GitHub 管理团队与协作权限。
           </Caption1>
           <Divider />
-
-          <div className="tq-table-wrap">
-            <table className="tq-table">
-              <thead>
-                <tr>
-                  <th>用户名</th>
-                  <th>角色</th>
-                </tr>
-              </thead>
-              <tbody>
-                {context.members.map((m) => {
-                  return (
-                    <tr key={m.userId}>
-                      <td>
-                        <strong>{m.username}</strong>
-                        {m.userId === currentUserId ? (
-                          <Badge appearance="tint" color="brand" style={{ marginLeft: 6 }}>
-                            我
-                          </Badge>
-                        ) : null}
-                      </td>
-                      <td>
-                        <Badge appearance="outline" color={m.role === "owner" ? "brand" : "informative"}>
-                          {ROLE_META[m.role].label} ({m.role})
-                        </Badge>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {context.repos.length === 0 ? (
+            <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>尚未登记仓库。</Body1>
+          ) : (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {context.repos.map((r) => (
+                <Badge key={r} appearance="tint" color="informative" className="mono">
+                  {r}
+                </Badge>
+              ))}
+            </div>
+          )}
         </Card>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-            <Subtitle2 as="h2">项目已登记仓库（{context.repos.length}）</Subtitle2>
-            <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
-              仓库与成员由 GitHub 同步。请在 GitHub 管理团队与协作权限。
-            </Caption1>
-            <Divider />
-            {context.repos.length === 0 ? (
-              <Body1 style={{ color: "var(--colorNeutralForeground3)" }}>尚未登记仓库。</Body1>
-            ) : (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {context.repos.map((r) => (
-                  <Badge key={r} appearance="tint" color="informative" className="mono">
-                    {r}
-                  </Badge>
-                ))}
-              </div>
-            )}
+        {showIntegrations ? (
+          <Card className="tq-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 20 }}>
+            <GithubApp
+              token={userToken}
+              projectId={context.project.projectId}
+              repos={context.repos}
+              cursor={context.cursor}
+            />
+            <GithubHooks token={userToken} projectId={context.project.projectId} repos={context.repos} />
           </Card>
-
-          <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-            {canRepo && context.repos.length > 0 ? (
-              <>
-                <GithubApp
-                  token={userToken}
-                  projectId={context.project.projectId}
-                  repos={context.repos}
-                  cursor={context.cursor}
-                />
-                <GithubHooks token={userToken} projectId={context.project.projectId} repos={context.repos} />
-              </>
-            ) : null}
-          </Card>
-        </div>
+        ) : null}
       </div>
 
-      <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <ShieldKeyhole20Regular />
-          <Subtitle2 as="h2">Agent 凭据管理（{context.agents.length}）</Subtitle2>
+      <Card
+        className="tq-card tq-col-12"
+        style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
+      >
+        <div className="tq-section-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <ShieldKeyhole20Regular style={{ color: "var(--tq-accent)" }} />
+            <Subtitle2 as="h2" className="tq-tabular">
+              Agent 凭据管理（{context.agents.length}）
+            </Subtitle2>
+          </div>
+          <Badge appearance="tint" color="informative" className="tq-tabular">
+            有效 {context.agents.filter((a) => !a.revoked).length}
+          </Badge>
         </div>
-        <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
+        <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
           Agent 凭据严格绑定本项目、指定设备与 Harness；仅签发瞬间返回明文，服务端不回显。开发者可撤销本人 Agent，管理者可撤销任意成员 Agent。
         </Caption1>
         <Divider />
 
         {canIssue ? (
-          <form onSubmit={handleIssueAgent} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <form
+            onSubmit={handleIssueAgent}
+            className="tq-inner-surface"
+            style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}
+          >
             {agentErr ? (
               <MessageBar intent="error">
                 <MessageBarBody>{agentErr}</MessageBarBody>
@@ -271,13 +297,13 @@ export function ProjectAdminView({
             </div>
           </form>
         ) : (
-          <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>
+          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>
             观察者角色无法签发 Agent 凭据。
           </Caption1>
         )}
 
         {context.agents.length === 0 ? (
-          <Body1 style={{ color: "var(--colorNeutralForeground3)" }}>暂无已签发的 Agent 凭据。</Body1>
+          <Body1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>暂无已签发的 Agent 凭据。</Body1>
         ) : (
           <div className="tq-table-wrap">
             <table className="tq-table">
@@ -298,7 +324,7 @@ export function ProjectAdminView({
                   return (
                     <tr key={a.agentId}>
                       <td>
-                        <Badge appearance="filled" color={a.revoked ? "subtle" : "success"}>
+                        <Badge appearance="tint" color={a.revoked ? "subtle" : "success"}>
                           {a.revoked ? "已撤销" : "有效"}
                         </Badge>
                       </td>
@@ -308,20 +334,20 @@ export function ProjectAdminView({
                       <td>{a.device}</td>
                       <td>{a.harness}</td>
                       <td>
-                        <span className="mono">{a.agentId}</span>
+                        <span className="mono tq-tabular">{a.agentId}</span>
                       </td>
                       <td>
                         {revokable ? (
                           <Button
                             size="small"
-                            appearance="secondary"
+                            appearance="outline"
                             disabled={busy}
                             onClick={() => void onRevokeAgent(a.agentId)}
                           >
                             撤销凭据
                           </Button>
                         ) : (
-                          <Caption1 style={{ color: "var(--colorNeutralForeground3)" }}>—</Caption1>
+                          <Caption1 style={{ color: "var(--tq-text-muted, var(--colorNeutralForeground3))" }}>—</Caption1>
                         )}
                       </td>
                     </tr>
