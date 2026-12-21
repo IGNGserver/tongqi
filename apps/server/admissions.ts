@@ -104,6 +104,7 @@ export async function retireProject(db: DB, key: string, now: number) {
     key,
   );
   for (const m of members) await syncMember(db, key, m.user_id, m.role, null, now);
+  await db.run("DELETE FROM github_repo_collaborators WHERE project_id=?", key);
   await db.run("DELETE FROM repo_access_entries WHERE project_id=?", key);
   await db.run("DELETE FROM repo_access_policies WHERE project_id=?", key);
   // Logical unbinding retains a tombstone for MCP_REPO_UNAVAILABLE. A physical

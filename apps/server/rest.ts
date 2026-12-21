@@ -7,7 +7,7 @@ import {
 } from "../../packages/protocol/access.ts";
 import { identify } from "./access.ts";
 import { appRequest, type Integration } from "./github.ts";
-import { bindRepository, verifyBinding } from "./directory.ts";
+import { bindRepository, syncInstalledRepositories, verifyBinding } from "./directory.ts";
 import { accessAudit, bumpPolicy, canBind, isSiteAdmin, lockHub, lockRepo, repoDecisions } from "./hub.ts";
 import { createToken, listTokens, revokeToken, rotateToken } from "./mcp.ts";
 import { replay, remember } from "./receipt.ts";
@@ -171,6 +171,8 @@ async function execute(
   const {projectId} = params;
   if (op === "start" || op === "callback")
     return restOutput[op].parse(await appRequest(pool,app,token,clock,{projectId,...req.body}));
+  if (op === "syncRepos")
+    return restOutput.syncRepos.parse(await syncInstalledRepositories(pool,app,token,clock,req.body));
 
   const write = "requestId" in body ? {...body,requestId:body.requestId} : undefined;
   const key = JSON.stringify([op,params]);
