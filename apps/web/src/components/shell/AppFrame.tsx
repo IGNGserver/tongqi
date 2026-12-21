@@ -116,6 +116,7 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
           <nav className="tq-panel-switcher" aria-label="面板切换">
             <Link
               href={defaultWorkspaceHref}
+              data-testid="nav-home"
               className={`tq-panel-link${isWorkspace ? " is-active" : ""}`}
             >
               <Board20Regular style={{ width: 16, height: 16 }} aria-hidden="true" />
@@ -124,6 +125,7 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
             {canViewMyRepos ? (
               <Link
                 href="/my-repos"
+                data-testid="nav-my-repos"
                 className={`tq-panel-link${isMyRepos ? " is-active" : ""}`}
               >
                 <Folder20Regular style={{ width: 16, height: 16 }} aria-hidden="true" />
@@ -133,6 +135,7 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
             {canManageSite ? (
               <Link
                 href="/admin"
+                data-testid="nav-site-admin"
                 className={`tq-panel-link${isAdmin ? " is-active" : ""}`}
               >
                 <ShieldCheckmark20Regular style={{ width: 16, height: 16 }} aria-hidden="true" />
@@ -141,6 +144,7 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
             ) : null}
             <Link
               href="/settings"
+              data-testid="nav-usage"
               className={`tq-panel-link${isSettings ? " is-active" : ""}`}
             >
               <Key20Regular style={{ width: 16, height: 16 }} aria-hidden="true" />
@@ -166,6 +170,7 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
             <button
               type="button"
               className="tq-user-trigger"
+              data-testid="user-menu-trigger"
               aria-expanded={userMenuOpen}
               onClick={() => setUserMenuOpen((prev) => !prev)}
             >
@@ -229,6 +234,7 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
                   type="button"
                   role="menuitem"
                   className="tq-user-popover-item is-danger"
+                  data-testid="user-menu-signout"
                   onClick={() => {
                     setUserMenuOpen(false);
                     void signOut();
