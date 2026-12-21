@@ -6,7 +6,6 @@ import {
   MessageBar,
   MessageBarBody,
   MessageBarTitle,
-  Select,
   Tooltip
 } from "@fluentui/react-components";
 import {
@@ -77,6 +76,7 @@ import {
 import { ProjectsLoadingSkeleton, WorkspaceSnapshotSkeleton } from "./BentoSkeleton";
 import { CommandPalette } from "./CommandPalette";
 import { ThemeSwitcher } from "./ThemeSwitcher";
+import { TqCombobox } from "@/components/ui";
 import { AccessModePicker } from "./AccessModePicker";
 import { HomePanel } from "./HomePanel";
 import { UsageSettingsPanel } from "./UsageSettingsPanel";
@@ -1139,22 +1139,21 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                 <span className="tq-breadcrumb-sep" aria-hidden="true">
                   /
                 </span>
-                <Select
-                  aria-label="切换当前项目"
+                <TqCombobox
+                  ariaLabel="切换当前项目"
                   className="tq-project-select"
                   value={selectedProjectId ?? ""}
-                  onChange={(e) => {
-                    setSelectedProjectId(e.target.value);
+                  searchPlaceholder="搜索仓库…"
+                  onChange={(nextId) => {
+                    setSelectedProjectId(nextId);
                     setSelectedTaskId(null);
                   }}
                   disabled={busy}
-                >
-                  {projects.map((p) => (
-                    <option key={p.projectId} value={p.projectId}>
-                      {p.name} ({ROLE_META[p.role].label})
-                    </option>
-                  ))}
-                </Select>
+                  options={projects.map((p) => ({
+                    value: p.projectId,
+                    label: `${p.name} (${ROLE_META[p.role].label})`
+                  }))}
+                />
               </>
             ) : null}
             <span className="tq-breadcrumb-sep" aria-hidden="true">
