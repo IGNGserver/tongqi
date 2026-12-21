@@ -146,6 +146,7 @@ export function createMockHub(options = {}) {
   const {
     seedFixture = false,
     autoJoinFixtureProject = false,
+    syncableRepos = [],
     now = () => Date.now()
   } = options;
 
@@ -1683,6 +1684,49 @@ export function createMockHub(options = {}) {
           status: "active",
           policy: { minRole: "user" }
         };
+        break;
+      }
+
+      case "syncRepos": {
+        if (!canBindRepo(actor.hubRole, hubState.mode)) {
+          throw new HubError(403, "MODE_REPO_ADD_FORBIDDEN", "Cannot bind repo in current mode");
+        }
+        const bound = [];
+        let alreadyBoundCount = 0;
+        for (const item of syncableRepos) {
+          const repoName = String(item.repo).toLowerCase();
+          let existing = null;
+          for (const p of projects.values()) {
+            if (p.repos.has(repoName)) {
+              existing = p;
+              break;
+            }
+          }
+          if (existing) {
+            alreadyBoundCount += 1;
+            continue;
+          }
+          const project = createProjectRecord({
+            projectId: crypto.randomUUID(),
+            name: repoName.split("/")[1] ?? repoName,
+            ownerUser: userObj
+          });
+          project.repos.add(repoName);
+          const rp = ensureRepoPolicy(project, actor.githubId, item.installationId ?? 5001);
+          rp.minRole = "user";
+          bound.push({
+            projectId: project.projectId,
+            repo: repoName,
+            status: "active",
+            policy: { minRole: "user" }
+          });
+        }
+        if (syncableRepos.length === 0) {
+          for (const p of projects.values()) {
+            if (evaluateRepo(actor, p).manager) alreadyBoundCount += 1;
+          }
+        }
+        data = { bound, alreadyBoundCount };
         break;
       }
 
