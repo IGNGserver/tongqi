@@ -689,6 +689,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
 
   const syncBadge = (
     <span
+      data-testid="sync-status-badge"
       className={`tq-pill ${
         syncStatus.state === "ws_live"
           ? "tq-pill-success"
@@ -769,6 +770,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
               <Link
                 key={t.id}
                 href={repoTabPath(fullName, t.id)}
+                data-testid={`nav-${t.id === "settings" ? "admin" : t.id}`}
                 className={`tq-repo-tab${tab === t.id ? " is-active" : ""}`}
                 aria-current={tab === t.id ? "page" : undefined}
               >
