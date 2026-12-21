@@ -14,10 +14,7 @@ import {
 } from "@fluentui/react-components";
 import {
   Add20Regular,
-  ArrowLeft16Regular,
-  ArrowRight16Regular,
   ArrowSync16Regular,
-  Checkmark16Regular,
   Delete16Regular,
   Folder20Regular,
   Link20Regular,
@@ -37,6 +34,7 @@ import {
   removeRepoAllowlistEntry,
   REPO_STATUS_META,
   startRepoGithubApp,
+  syncMyRepos,
   updateRepoPolicy,
   type AllowlistEntry,
   type ListKind,
@@ -80,17 +78,15 @@ export function MyReposPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [installUrl, setInstallUrl] = useState<string | null>(null);
 
-  // Bind-repo 3-step guided stepper (preserves ← 上一步 UX from 33207cb)
-  const [showBinder, setShowBinder] = useState(defaultOpenBinder);
-  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
-  const [step1Done, setStep1Done] = useState(false);
+  // Secondary/advanced manual ID fallback (collapsed by default; draft preserved on toggle)
+  const [showManualBinder, setShowManualBinder] = useState(false);
   const [bindRepoName, setBindRepoName] = useState("");
   const [bindInstallId, setBindInstallId] = useState("");
   const [bindRepoId, setBindRepoId] = useState("");
-  const [bindDoneName, setBindDoneName] = useState<string | null>(null);
 
   // Policy editor state
   const [draftMinRole, setDraftMinRole] = useState<MinRole>("whitelist_only");
@@ -103,10 +99,15 @@ export function MyReposPanel({
 
   const idempotencyRef = useRef(new IdempotentRequestTracker());
   const appCancelRef = useRef<() => void>(() => {});
+  const pendingAutoSyncRef = useRef(false);
+  const syncingRef = useRef(false);
+  const autoConnectRef = useRef<HTMLElement | null>(null);
   const canAddRepo = Boolean(session?.capabilities.canAddRepo);
 
   useEffect(() => {
-    if (defaultOpenBinder) setShowBinder(true);
+    if (defaultOpenBinder && autoConnectRef.current) {
+      autoConnectRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   }, [defaultOpenBinder]);
 
   useEffect(() => () => appCancelRef.current(), []);
@@ -153,6 +154,77 @@ export function MyReposPanel({
     void loadRepos(search, controller.signal);
     return () => controller.abort();
   }, [loadRepos, search]);
+
+  const handleSyncRepos = useCallback(
+    async (options: { silentIfEmpty?: boolean } = {}) => {
+      if (!canAddRepo || syncingRef.current) return;
+      syncingRef.current = true;
+      setSyncing(true);
+      setError(null);
+      if (!options.silentIfEmpty) setNotice(null);
+      try {
+        const res = await syncMyRepos(generateUuid(), { token });
+        if (res.bound.length > 0) {
+          const names = res.bound.map((r) => r.repo).join("、");
+          setNotice(
+            `已自动同步并接入 ${res.bound.length} 个仓库（${names}），你和仓库协作者可直接使用。`
+          );
+          await loadRepos(search);
+          setSelectedId(res.bound[0].projectId);
+          await onReposChanged();
+        } else if (!options.silentIfEmpty) {
+          if (res.alreadyBoundCount > 0) {
+            setNotice(`已同步完成：当前已安装的 ${res.alreadyBoundCount} 个仓库均已接入，无需重复绑定。`);
+          } else {
+            setNotice("未发现新的待接入仓库。请先在 GitHub 将同契应用安装到目标仓库后再同步。");
+          }
+          await loadRepos(search);
+          await onReposChanged();
+        }
+      } catch (err) {
+        if (!options.silentIfEmpty) {
+          setError(formatErrorForUser(err, [token]));
+        }
+      } finally {
+        syncingRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [canAddRepo, loadRepos, onReposChanged, search, token]
+  );
+
+  // Auto-sync when returning from GitHub App installation (/github/setup callback or tab focus)
+  useEffect(() => {
+    if (!canAddRepo) return;
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        channel = new BroadcastChannel("tongqi.github.setup");
+        channel.onmessage = () => {
+          pendingAutoSyncRef.current = false;
+          void handleSyncRepos({ silentIfEmpty: false });
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const onReturn = () => {
+      if (document.visibilityState === "visible" && pendingAutoSyncRef.current) {
+        pendingAutoSyncRef.current = false;
+        void handleSyncRepos({ silentIfEmpty: true });
+      }
+    };
+
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+      channel?.close();
+    };
+  }, [canAddRepo, handleSyncRepos]);
 
   const selectedRepo = repos.find((r) => r.projectId === selectedId) ?? null;
 
@@ -235,12 +307,10 @@ export function MyReposPanel({
     try {
       const created = await bindMyRepo({ repo, installationId, repositoryId, requestId }, { token });
       idempotencyRef.current.complete(actionKey);
-      setBindDoneName(created.repo);
       setNotice(`已成功绑定仓库 ${created.repo}，你可以继续配置访问规则。`);
       await loadRepos(search);
       setSelectedId(created.projectId);
       await onReposChanged();
-      setActiveStep(3);
     } catch (err) {
       if (err instanceof TongqiApiError && err.code !== "INTERNAL") {
         idempotencyRef.current.complete(actionKey);
@@ -391,14 +461,10 @@ export function MyReposPanel({
     }
   }
 
-  const step1Status = activeStep === 1 ? "active" : step1Done || bindDoneName ? "done" : "pending";
-  const step2Status = activeStep === 2 ? "active" : bindDoneName ? "done" : "pending";
-  const step3Status = activeStep === 3 ? "active" : "pending";
-
   return (
     <div className="tq-stack-lg" data-testid="panel-my-repos">
-      {/* Header & Bind CTA */}
-      <section className="tq-card tq-stack-md">
+      {/* Header & Auto-Connect CTA */}
+      <section className="tq-card tq-stack-md" ref={autoConnectRef}>
         <div className="tq-row-between" style={{ alignItems: "flex-start" }}>
           <div className="tq-stack-xs">
             <div className="tq-row">
@@ -409,27 +475,16 @@ export function MyReposPanel({
               <span className="tq-pill tq-pill-neutral tq-tabular">{repos.length} 个可管理</span>
             </div>
             <Caption1 className="tq-secondary" style={{ lineHeight: 1.55 }}>
-              绑定 GitHub 仓库并独立管理协作者访问规则。仓库权限与站点中枢角色解耦，变更对网页和 MCP 即刻生效。
+              在 GitHub 安装同契应用到仓库后即自动完成初始化与协作者同步；仓库权限与站点中枢角色解耦，变更对网页和 MCP 即刻生效。
             </Caption1>
           </div>
 
-          <div className="tq-row" style={{ gap: 8 }}>
-            {canAddRepo ? (
-              <Button
-                size="small"
-                appearance={showBinder ? "outline" : "primary"}
-                data-testid="toggle-bind-stepper-btn"
-                icon={<Add20Regular style={{ width: 16, height: 16 }} />}
-                onClick={() => setShowBinder((prev) => !prev)}
-              >
-                {showBinder ? "收起绑定引导" : "绑定新仓库"}
-              </Button>
-            ) : null}
+          <div className="tq-row" style={{ gap: 8, flexWrap: "wrap" }}>
             <Button
               size="small"
               appearance="outline"
               icon={<ArrowSync16Regular />}
-              disabled={loading}
+              disabled={loading || syncing}
               onClick={() => void loadRepos(search)}
             >
               刷新
@@ -437,13 +492,55 @@ export function MyReposPanel({
           </div>
         </div>
 
-        {!canAddRepo ? (
+        {canAddRepo ? (
+          <div className="tq-inner-surface tq-stack-sm" data-testid="auto-bind-repo-bar">
+            <Body1 className="tq-secondary" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+              前往 GitHub 将同契应用安装到目标仓库后，系统会自动发现并接入仓库（无需手动填写安装 ID 和仓库 ID），协作者登录后即可看到并开始协作。
+            </Body1>
+            <div className="tq-row" style={{ gap: 8, flexWrap: "wrap" }}>
+              {installUrl ? (
+                <a
+                  href={installUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="tq-primary-link-btn"
+                  data-testid="onboarding-install-link"
+                  onClick={() => {
+                    pendingAutoSyncRef.current = true;
+                  }}
+                >
+                  前往 GitHub 安装 / 管理仓库
+                  <Open16Regular aria-hidden="true" />
+                </a>
+              ) : null}
+              <Button
+                size="small"
+                appearance={installUrl ? "outline" : "primary"}
+                data-testid="sync-github-repos-btn"
+                icon={<ArrowSync16Regular />}
+                disabled={syncing || busy}
+                onClick={() => void handleSyncRepos({ silentIfEmpty: false })}
+              >
+                {syncing ? "正在从 GitHub 同步…" : "从 GitHub 同步仓库"}
+              </Button>
+              <Button
+                size="small"
+                appearance="subtle"
+                data-testid="toggle-bind-stepper-btn"
+                icon={<Add20Regular style={{ width: 16, height: 16 }} />}
+                onClick={() => setShowManualBinder((prev) => !prev)}
+              >
+                {showManualBinder ? "收起手动按 ID 绑定" : "高级：手动按 ID 绑定"}
+              </Button>
+            </div>
+          </div>
+        ) : (
           <div className="tq-callout tq-callout-warning">
             <span>
               当前模式下你不能绑定新仓库（公开/审批模式需「普通用户」及以上，纯私有模式仅限「站长」绑定）。你仍可管理下方已有仓库的访问规则。
             </span>
           </div>
-        ) : null}
+        )}
       </section>
 
       {error ? (
@@ -461,233 +558,89 @@ export function MyReposPanel({
         </div>
       ) : null}
 
-      {/* Guided 3-step Bind Repo Stepper preserving ← 上一步 from v1.0.0-rc.7 */}
-      {canAddRepo && showBinder ? (
+      {/* Secondary / Advanced Manual ID Binding Fallback */}
+      {canAddRepo && showManualBinder ? (
         <section
           className="tq-card tq-stack-md"
           data-testid="bind-repo-stepper"
-          aria-label="绑定仓库引导步骤"
+          aria-label="高级：手动按 ID 绑定仓库"
         >
           <div className="tq-row-between">
             <Subtitle2 as="h3" className="tq-text-main" style={{ margin: 0 }}>
-              引导绑定新仓库（3 步）
+              高级：手动按 ID 绑定仓库
             </Subtitle2>
-            <Caption1 className="tq-muted">返回上一步会保留表单草稿</Caption1>
+            <Caption1 className="tq-muted">仅在自动同步不可用或离线调试时使用</Caption1>
           </div>
 
-          <div className="tq-steps-vertical">
-            {/* Step 1 */}
-            <div className="tq-step" data-status={step1Status} data-testid="onboarding-step-1">
-              <div className="tq-step-header">
-                <div className="tq-step-title-group">
-                  <span className="tq-step-num">
-                    {step1Status === "done" ? <Checkmark16Regular aria-label="已完成" /> : "1"}
-                  </span>
-                  <Subtitle2 as="h4" style={{ fontSize: 15, margin: 0 }}>
-                    第 1 步 · 在 GitHub 安装同契应用
-                  </Subtitle2>
-                </div>
-                {activeStep !== 1 ? (
-                  <Button size="small" appearance="subtle" onClick={() => setActiveStep(1)}>
-                    展开修改
-                  </Button>
-                ) : null}
+          <form className="tq-stack-md" onSubmit={handleBindRepo}>
+            <details className="tq-details">
+              <summary className="tq-details-summary">如何查找安装 ID 和仓库 ID？</summary>
+              <div className="tq-details-body">
+                <Caption1 className="tq-secondary" style={{ lineHeight: 1.6 }}>
+                  • <strong>安装 ID</strong>：在 GitHub 完成应用安装后，地址栏末尾{" "}
+                  <code className="mono">.../installations/数字</code> 即为安装 ID。
+                </Caption1>
+                <Caption1 className="tq-secondary" style={{ lineHeight: 1.6 }}>
+                  • <strong>仓库 ID</strong>：打开{" "}
+                  <code className="mono">https://api.github.com/repos/所属账号/仓库名</code>，查看开头的{" "}
+                  <code className="mono">id</code> 数字。
+                </Caption1>
               </div>
+            </details>
 
-              {activeStep === 1 ? (
-                <div className="tq-step-body">
-                  <Body1 className="tq-secondary" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-                    前往 GitHub 将同契应用安装到你要接入的仓库或组织，并记下地址栏中的安装 ID 与仓库数字 ID。
-                  </Body1>
-                  <div className="tq-row">
-                    {installUrl ? (
-                      <a
-                        href={installUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="tq-primary-link-btn"
-                        data-testid="onboarding-install-link"
-                      >
-                        前往 GitHub 选择仓库并安装
-                        <Open16Regular aria-hidden="true" />
-                      </a>
-                    ) : null}
-                    <Button
-                      appearance="outline"
-                      data-testid="onboarding-step-1-next"
-                      icon={<ArrowRight16Regular />}
-                      iconPosition="after"
-                      onClick={() => {
-                        setStep1Done(true);
-                        setActiveStep(2);
-                      }}
-                    >
-                      我已安装完成，下一步
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
+            <div className="tq-form-row">
+              <Field label="仓库名称 (owner/repo)" required>
+                <Input
+                  data-testid="bind-repo-name-input"
+                  value={bindRepoName}
+                  placeholder="例如：org/tongqi-demo"
+                  disabled={busy}
+                  onChange={(_, d) => setBindRepoName(d.value)}
+                />
+              </Field>
+              <Field label="应用安装 ID" required>
+                <Input
+                  data-testid="bind-install-id-input"
+                  value={bindInstallId}
+                  inputMode="numeric"
+                  className="tq-tabular"
+                  placeholder="安装后地址栏末尾的数字"
+                  disabled={busy}
+                  onChange={(_, d) => setBindInstallId(d.value)}
+                />
+              </Field>
+              <Field label="仓库数字 ID" required>
+                <Input
+                  data-testid="bind-repo-id-input"
+                  value={bindRepoId}
+                  inputMode="numeric"
+                  className="tq-tabular"
+                  placeholder="GitHub 仓库的数字 ID"
+                  disabled={busy}
+                  onChange={(_, d) => setBindRepoId(d.value)}
+                />
+              </Field>
             </div>
 
-            {/* Step 2 */}
-            <div className="tq-step" data-status={step2Status} data-testid="onboarding-step-2">
-              <div className="tq-step-header">
-                <div className="tq-step-title-group">
-                  <span className="tq-step-num">
-                    {step2Status === "done" ? <Checkmark16Regular aria-label="已完成" /> : "2"}
-                  </span>
-                  <Subtitle2 as="h4" style={{ fontSize: 15, margin: 0 }}>
-                    第 2 步 · 填写仓库信息并绑定
-                  </Subtitle2>
-                </div>
-                {activeStep !== 2 ? (
-                  <div className="tq-row">
-                    {bindDoneName ? (
-                      <span className="tq-pill tq-pill-success mono">{bindDoneName}</span>
-                    ) : null}
-                    <Button size="small" appearance="subtle" onClick={() => setActiveStep(2)}>
-                      展开修改
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              {activeStep === 2 ? (
-                <form className="tq-step-body" onSubmit={handleBindRepo}>
-                  <details className="tq-details">
-                    <summary className="tq-details-summary">如何查找安装 ID 和仓库 ID？</summary>
-                    <div className="tq-details-body">
-                      <Caption1 className="tq-secondary" style={{ lineHeight: 1.6 }}>
-                        • <strong>安装 ID</strong>：在 GitHub 完成应用安装后，地址栏末尾{" "}
-                        <code className="mono">.../installations/数字</code> 即为安装 ID。
-                      </Caption1>
-                      <Caption1 className="tq-secondary" style={{ lineHeight: 1.6 }}>
-                        • <strong>仓库 ID</strong>：打开{" "}
-                        <code className="mono">https://api.github.com/repos/所属账号/仓库名</code>，查看开头的{" "}
-                        <code className="mono">id</code> 数字。
-                      </Caption1>
-                    </div>
-                  </details>
-
-                  <div className="tq-form-row">
-                    <Field label="仓库名称 (owner/repo)" required>
-                      <Input
-                        data-testid="bind-repo-name-input"
-                        value={bindRepoName}
-                        placeholder="例如：org/tongqi-demo"
-                        disabled={busy}
-                        onChange={(_, d) => setBindRepoName(d.value)}
-                      />
-                    </Field>
-                    <Field label="应用安装 ID" required>
-                      <Input
-                        data-testid="bind-install-id-input"
-                        value={bindInstallId}
-                        inputMode="numeric"
-                        className="tq-tabular"
-                        placeholder="安装后地址栏末尾的数字"
-                        disabled={busy}
-                        onChange={(_, d) => setBindInstallId(d.value)}
-                      />
-                    </Field>
-                    <Field label="仓库数字 ID" required>
-                      <Input
-                        data-testid="bind-repo-id-input"
-                        value={bindRepoId}
-                        inputMode="numeric"
-                        className="tq-tabular"
-                        placeholder="GitHub 仓库的数字 ID"
-                        disabled={busy}
-                        onChange={(_, d) => setBindRepoId(d.value)}
-                      />
-                    </Field>
-                  </div>
-
-                  <div>
-                    <Button
-                      type="submit"
-                      appearance="outline"
-                      data-testid="bind-repo-submit-btn"
-                      disabled={busy}
-                    >
-                      {busy ? "正在绑定…" : "提交绑定仓库"}
-                    </Button>
-                  </div>
-
-                  <div className="tq-row-between" style={{ paddingTop: 4 }}>
-                    <Button
-                      appearance="outline"
-                      data-testid="onboarding-step-2-prev"
-                      icon={<ArrowLeft16Regular />}
-                      onClick={() => setActiveStep(1)}
-                    >
-                      上一步
-                    </Button>
-                    <Button
-                      appearance="primary"
-                      data-testid="onboarding-step-2-next"
-                      icon={<ArrowRight16Regular />}
-                      iconPosition="after"
-                      onClick={() => setActiveStep(3)}
-                    >
-                      下一步
-                    </Button>
-                  </div>
-                </form>
-              ) : null}
+            <div className="tq-row" style={{ gap: 8 }}>
+              <Button
+                type="submit"
+                appearance="primary"
+                data-testid="bind-repo-submit-btn"
+                disabled={busy}
+              >
+                {busy ? "正在绑定…" : "提交绑定仓库"}
+              </Button>
+              <Button
+                type="button"
+                appearance="outline"
+                disabled={busy}
+                onClick={() => setShowManualBinder(false)}
+              >
+                收起
+              </Button>
             </div>
-
-            {/* Step 3 */}
-            <div className="tq-step" data-status={step3Status} data-testid="onboarding-step-3">
-              <div className="tq-step-header">
-                <div className="tq-step-title-group">
-                  <span className="tq-step-num">3</span>
-                  <Subtitle2 as="h4" style={{ fontSize: 15, margin: 0 }}>
-                    第 3 步 · 配置访问规则并刷新
-                  </Subtitle2>
-                </div>
-                {activeStep !== 3 ? (
-                  <Button size="small" appearance="subtle" onClick={() => setActiveStep(3)}>
-                    展开
-                  </Button>
-                ) : null}
-              </div>
-
-              {activeStep === 3 ? (
-                <div className="tq-step-body">
-                  <Body1 className="tq-secondary" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-                    在下方选择已绑定的仓库，设置「最低角色层级」和「黑白名单」。点击刷新即可同步首页列表。
-                  </Body1>
-                  <div className="tq-row-between">
-                    <Button
-                      appearance="outline"
-                      data-testid="onboarding-step-3-prev"
-                      icon={<ArrowLeft16Regular />}
-                      disabled={busy}
-                      onClick={() => setActiveStep(2)}
-                    >
-                      上一步
-                    </Button>
-                    <Button
-                      appearance="primary"
-                      data-testid="onboarding-sync-btn"
-                      icon={<ArrowSync16Regular />}
-                      disabled={busy}
-                      onClick={() =>
-                        void (async () => {
-                          await loadRepos(search);
-                          await onReposChanged();
-                          setShowBinder(false);
-                        })()
-                      }
-                    >
-                      刷新仓库列表
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </div>
+          </form>
         </section>
       ) : null}
 
@@ -716,7 +669,7 @@ export function MyReposPanel({
           ) : repos.length === 0 ? (
             <div className="tq-inner-surface">
               <Body1 className="tq-muted" style={{ fontSize: 13 }}>
-                暂无可管理的仓库。{canAddRepo ? "点击上方「绑定新仓库」即可开始。" : ""}
+                暂无可管理的仓库。{canAddRepo ? "前往 GitHub 安装同契应用后点击上方「从 GitHub 同步仓库」即可接入。" : ""}
               </Body1>
             </div>
           ) : (
@@ -822,7 +775,7 @@ export function MyReposPanel({
                   ))}
                 </div>
                 <Caption1 className="tq-muted" style={{ lineHeight: 1.5 }}>
-                  仓库协作者权限与站点中枢角色解耦：<strong>仓库所有者/管理员始终保留管理访问</strong>（账号停用或仓库解绑/暂停除外）；同时在黑名单和白名单中的普通协作者按黑名单拦截。
+                  仓库协作者权限与站点中枢角色解耦：<strong>仓库所有者/管理员始终保留管理访问</strong>（账号停用或仓库解绑/暂停除外）；非黑名单的 GitHub 仓库协作者默认自动放行，首次登录即可见（若设为「仅白名单可访问」则仅白名单和仓库管理员可见）；同时在黑名单和白名单中的普通协作者按黑名单拦截。
                 </Caption1>
               </div>
 
