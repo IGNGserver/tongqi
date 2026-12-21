@@ -230,3 +230,36 @@ export async function directory(c: AppConfig, send: Transport, approved: Admissi
   }
   return result;
 }
+
+export async function discoverInstallations(
+  c: AppConfig,
+  send: Transport,
+  installationId?: number,
+): Promise<Admission[]> {
+  const { appRead } = client(c, send);
+  const app = verified(
+    z.object({ id, slug: z.string(), permissions: directoryPermissions }),
+    await appRead("/app"),
+  );
+  ensure(app.id === c.appId && app.slug === c.slug, "FORBIDDEN");
+  const header = z.looseObject({ id });
+  const installs = installationId
+    ? [verified(header, await appRead("/app/installations/" + installationId))]
+    : await pages(appRead, "/app/installations", header);
+  const discovered: Admission[] = [];
+  for (const raw of installs) {
+    const parsed = install.safeParse(raw);
+    if (!parsed.success || parsed.data.app_id !== c.appId || parsed.data.suspended_at) continue;
+    const i = parsed.data;
+    try {
+      const read = await client(c, send, 240000).directoryReader(i.id);
+      const repos = await repositories(read, i.account.id);
+      for (const r of repos.values()) {
+        discovered.push({ installationId: i.id, ownerId: i.account.id, repoId: r.id });
+      }
+    } catch {
+      // Skip an unavailable installation rather than failing the whole discovery pass.
+    }
+  }
+  return discovered;
+}

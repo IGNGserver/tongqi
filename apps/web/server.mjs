@@ -192,6 +192,30 @@ function callback(res, manifest) {
   </script></html>`);
 }
 
+function setupCallback(res) {
+  const nonce = randomBytes(16).toString("base64");
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`
+  });
+  res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>同契</title>
+  <p>GitHub 应用安装已完成，请返回同契原标签页查看自动同步的仓库。若原标签页已关闭，可<a href="/">返回同契首页</a>。</p>
+  <script nonce="${nonce}">
+  const query = new URLSearchParams(location.search);
+  history.replaceState(null, "", location.pathname);
+  const rawId = query.get("installation_id");
+  const installationId = rawId && /^[1-9]\\d*$/.test(rawId) ? Number(rawId) : null;
+  const setupAction = query.get("setup_action") || "install";
+  try {
+    const channel = new BroadcastChannel("tongqi.github.setup");
+    channel.postMessage({ installationId, setupAction });
+    channel.close();
+  } catch {}
+  </script></html>`);
+}
+
 async function main() {
   const app = next({ dev, hostname, port });
   const handle = app.getRequestHandler();
@@ -202,6 +226,8 @@ async function main() {
     const parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
     if (parsedUrl.pathname === "/github/callback" || parsedUrl.pathname === "/github/manifest")
       return callback(res, parsedUrl.pathname === "/github/manifest");
+    if (parsedUrl.pathname === "/github/setup")
+      return setupCallback(res);
     if (isProxiedHttpPath(parsedUrl.pathname)) {
       proxyHttpRequest(req, res, parsedUrl.pathname, parsedUrl.search);
       return;

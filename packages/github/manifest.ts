@@ -8,6 +8,8 @@ export function manifest(origin: string) {
   return {
     url: origin,
     redirect_url: origin + "/github/manifest",
+    setup_url: origin + "/github/setup",
+    setup_on_update: true,
     callback_urls: [origin + "/github/callback"],
     hook_attributes: { url: origin + "/hooks/github/app", active: true },
     public: true,

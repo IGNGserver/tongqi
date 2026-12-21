@@ -20,7 +20,7 @@
 补充语义：
 
 - **隐式与显式角色**：`hub_members.explicit_role` 区分两者。管理员通过用户管理修改角色会置 `explicit_role=1`；旧允许名单回填的 `user`、重复登录产生的角色为隐式。`public` 下后续登录只会把 `explicit_role=0` 的 `guest` 升为 `user`，不会降级显式 `guest`、隐式 `user`、`hub_admin` 或 `owner`。切换模式不会自动改写任何已有角色；例如从 `public` 切到 `approval` 后，既有隐式 `user` 仍是 `user`。
-- **绑定仓库**：`POST /v1/my/repos` 先检查站点角色与模式（`canBind`），再通过 GitHub 校验申请人是否为该仓库的 GitHub 所有者或具有 `admin` 权限的协作者；`private` 下 `owner` 也必须通过这项 GitHub 校验，不能绑定自己无管理权限的仓库。`guest` 在任何模式下都不能绑定新仓库。旧接口 `set_hub_repository allow=true` 在 `private` 下同样只允许 `owner`。绑定成功会复用同一仓库 ID 对应的项目 UUID（已退役墓碑会被重新激活）、把新仓库的 `min_role` 初始化为 `user`（旧库回填的仓库为 `whitelist_only`），并同步 GitHub 协作者角色；响应为 `201 {projectId,repo,status:"active",policy:{minRole:"user"}}`，目标已活跃或仍有策略时返回 `409 REPO_ALREADY_BOUND`。
+- **自动发现与绑定仓库**：在 GitHub 将同契应用安装到仓库后，Webhook（`installation.created` / `installation_repositories.added`）会在触发者（`sender`）已登录同契且满足当前模式 `canBind` 条件时自动完成初始化绑定与协作者同步；用户也可通过 `POST /v1/my/repos/sync`（或前端完成 `/github/setup` 回调/切回标签页时的自动触发）一键同步所有已安装且拥有 GitHub 管理权限的仓库。手动按 ID 绑定（`POST /v1/my/repos`）保留为折叠的高级回退入口，先检查站点角色与模式（`canBind`），再通过 GitHub 校验申请人是否为该仓库的 GitHub 所有者或具有 `admin` 权限的协作者；`private` 下 `owner` 也必须通过这项 GitHub 校验，不能绑定自己无管理权限的仓库。`guest` 在任何模式下都不能绑定新仓库。旧接口 `set_hub_repository allow=true` 在 `private` 下同样只允许 `owner`。绑定成功会复用同一仓库 ID 对应的项目 UUID（已退役墓碑会被重新激活）、把新仓库的 `min_role` 初始化为 `user`（旧库回填的仓库为 `whitelist_only`），并同步 GitHub 协作者角色；响应为 `201 {projectId,repo,status:"active",policy:{minRole:"user"}}`，目标已活跃或仍有策略时返回 `409 REPO_ALREADY_BOUND`。
 - **解绑、退役与重新绑定**：解绑、转移与卸载由 GitHub 侧事件、目录对账或双读阶段的旧撤销接口处理；`new_only` 下旧撤销接口返回 `CONFLICT`。项目退役/解绑后保留项目 UUID、`tasks` 与历史，但删除策略与名单、吊销 MCP 令牌并清空 `members`/`github_projects` 的活跃状态，成为**退役墓碑**（`github_projects.status` 为 `paused`/`transfer` 且没有 `repo_access_policies` 行）。墓碑不出现在 `GET /v1/my/repos` 中，其 `canManagePolicy`/`canManageApp` 为 `false`；对墓碑写策略或黑白名单（`PATCH .../policy`、`GET/POST/DELETE .../allowlist`）返回 `404 REPO_NOT_FOUND`，不能用写策略的方式“复活”它。重新绑定只能走经过 GitHub 校验的 `POST /v1/my/repos`：校验通过后复用同一 `projectId`，重建策略、成员并恢复 `active`。有策略行的暂停/过期仓库（`checked_at` 过期或被目录对账暂停）不属于墓碑，仍会出现在仓库管理者/站点管理员的“我的仓库”中并可继续管理策略与名单（访问本身仍按 `REPO_UNAVAILABLE` 拒绝）。
 - **模式切换**：`PATCH /v1/site/access-mode`，`hub_admin`/`owner` 可调用；首次安装的初始选择走 `POST /v1/onboarding/access-mode`（仅 `owner`）。切换在事务内更新设置、递增 `policy_epoch`（双读阶段同时递增 `hub_policy.epoch`）并写入 `hub_access_audit`（`site.setMode`/`site.onboarding`）。已有协作者不会因切到 `private` 自动失去访问；但提高 `min_role`、加黑名单或移除白名单会在下一次请求立即生效。任何 `hub_admin` 都能把站点切回 `public` 或离开 `private`，因此 `private` 是产品约束而非安全隔离边界，依赖可信站点管理员。
 - **首次安装与迁移站点**：全新库运行 008 后初始行为 `approval`、`onboarding_complete=0`；首个注册应用的个人账号成为唯一 `owner`，必须在首次安装向导第 4 步或看板引导中选择初始模式，完成后 `onboarding_complete=1`，才能执行 cutover。有既有用户、项目、`github_hub_admin`、`hub_users` 或 `hub_repositories` 的旧库初始化为 `approval`、`onboarding_complete=1`，跳过模式引导；005 之前没有管理员但有数据的旧库由 `TONGQI_GH_BOOTSTRAP_ID` 在首次登录时建立 `owner`，也不要求重新引导。
@@ -87,6 +87,7 @@ if user.githubId == repo.accountId
 if blacklist entry (project, githubId):       DENY  REPO_BLACKLISTED
 if whitelist entry (project, githubId):       ALLOW REPO_WHITELISTED
 if min_role == 'whitelist_only':              DENY  REPO_WHITELIST_REQUIRED
+if github_repo_collaborators (project, gid):  ALLOW REPO_COLLABORATOR
 if roleRank(hubRole) >= roleRank(min_role):   ALLOW MIN_ROLE_MET
 else:                                         DENY  HUB_ROLE_TOO_LOW
 ```
@@ -109,7 +110,7 @@ else:                                         DENY  HUB_ROLE_TOO_LOW
 |---|---|
 | **首页** | 身份条（问候、站点角色与访问模式徽标、GitHub ID 复制、刷新）；“我的可用仓库”卡片（状态、访问判定原因、搜索、分页加载更多）；空状态（`NO_AUTHORIZED_REPOS`、按模式/角色给出下一步提示、添加仓库或刷新入口、打开使用设置）；当前项目协作概览。 |
 | **使用设置** | MCP 接入地址 `/mcp` 与实时鉴权说明；命令行一次性登录码（60 秒，供 `tongqi login --code-stdin` 兑换）；MCP 当前可访问仓库（只按显式 ACL 判定）；MCP 令牌管理（创建用户级/仓库级令牌、令牌名称与有效期、明文只显示一次并可隐藏、列表、轮换、吊销、分页加载更多）。 |
-| **我的仓库** | 可管理仓库列表（`hub_admin`/`owner` 见全部未退役的已绑定仓库；其他角色见自己拥有或管理的仓库，含 GitHub 仓库所有者/管理员覆盖的 `guest`；退役/解绑墓碑不显示）；“绑定新仓库”三步引导（安装 App 并记录安装/仓库 ID → 填写 `owner/repo`、安装 ID、仓库 ID 并提交 GitHub 校验 → 配置访问规则并刷新）；策略编辑器（优先级说明、`min_role`、白名单/黑名单分页、按 GitHub 数字 ID 添加/移除）；可选的 GitHub App PR 补同步连接。 |
+| **我的仓库** | 可管理仓库列表（`hub_admin`/`owner` 见全部未退役的已绑定仓库；其他角色见自己拥有或管理的仓库，含 GitHub 仓库所有者/管理员覆盖的 `guest`；退役/解绑墓碑不显示）；自动接入栏（前往 GitHub 安装/管理仓库、一键「从 GitHub 同步仓库」，安装完成后通过 Webhook、`/github/setup` 回调或切回标签页自动同步；折叠的「高级：手动按 ID 绑定」回退表单）；策略编辑器（优先级说明、`min_role`、白名单/黑名单分页、按 GitHub 数字 ID 添加/移除）；可选的 GitHub App PR 补同步连接。 |
 | **站点管理** | 分类页签：访问模式（三模式选择与保存）；用户管理（搜索、按角色/状态筛选、非站长角色下拉、站长行锁定、启停、分页）；迁移与兼容（计数、旧回退状态、最近对账、运行对账；`new_only`/`dual_read` 切换按钮仅 `owner` 可见，`hub_admin` 只看到“仅限站长操作”提示）；站长设置（仅 `owner`：站点名称、双读阶段可调的旧允许名单回退开关、兼容表与环境变量提示、站长转让卡片）。 |
 
 可见性规则：

@@ -14,6 +14,7 @@ import {
   revokeMcpToken,
   rotateMcpToken,
   setSiteAccessMode,
+  syncMyRepos,
   transferSiteOwnership,
   updateRepoPolicy,
   updateSiteUserRole,
@@ -527,6 +528,53 @@ test("Step 2 REST access model endpoints: session, empty state, precedence, MCP 
     assert.equal(transferred.ownerUserId, admin.userId);
     assert.equal((await getSession({ baseUrl, token: owner.token })).user.hubRole, "hub_admin");
     assert.equal((await getSession({ baseUrl, token: admin.token })).user.hubRole, "owner");
+  } finally {
+    await close();
+  }
+});
+
+
+test("syncMyRepos auto-binds discovered GitHub repos and respects access mode", async () => {
+  const { baseUrl, close } = await startTestHub({
+    syncableRepos: [
+      { repo: "acme/alpha", installationId: 8001 },
+      { repo: "acme/beta", installationId: 8001 }
+    ]
+  });
+  try {
+    const owner = await callV1(
+      "register",
+      { username: "sync_owner", password: "secure-password-1234" },
+      { baseUrl }
+    );
+    const guest = await callV1(
+      "register",
+      { username: "sync_guest", password: "secure-password-5678" },
+      { baseUrl }
+    );
+
+    // Guest in approval mode cannot sync/bind repos
+    await assert.rejects(
+      () => syncMyRepos(crypto.randomUUID(), { baseUrl, token: guest.token }),
+      (err: unknown) => err instanceof TongqiApiError && err.code === "MODE_REPO_ADD_FORBIDDEN"
+    );
+
+    // Owner discovers and binds both repos in one call
+    const first = await syncMyRepos(crypto.randomUUID(), { baseUrl, token: owner.token });
+    assert.equal(first.bound.length, 2);
+    assert.equal(first.alreadyBoundCount, 0);
+    assert.deepEqual(
+      first.bound.map((r) => r.repo),
+      ["acme/alpha", "acme/beta"]
+    );
+
+    // Second sync is idempotent
+    const second = await syncMyRepos(crypto.randomUUID(), { baseUrl, token: owner.token });
+    assert.equal(second.bound.length, 0);
+    assert.equal(second.alreadyBoundCount, 2);
+
+    const listed = await listAuthorizedRepos({}, { baseUrl, token: owner.token });
+    assert.equal(listed.repos.length, 2);
   } finally {
     await close();
   }

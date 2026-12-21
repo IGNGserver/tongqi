@@ -44,6 +44,7 @@ export const restInput = {
   rotate: write,
   revoke: write,
   mine: search,
+  syncRepos: write,
   bind: write.extend({
     repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/).max(160).toLowerCase(),
     installationId: githubId, repositoryId: githubId,
@@ -99,6 +100,7 @@ export const routes = {
   rotate:"POST /v1/settings/mcp/tokens/:tokenId/rotate",
   revoke:"DELETE /v1/settings/mcp/tokens/:tokenId",
   mine:"GET /v1/my/repos",
+  syncRepos:"POST /v1/my/repos/sync",
   bind:"POST /v1/my/repos",
   policy:"PATCH /v1/my/repos/:projectId/policy",
   entries:"GET /v1/my/repos/:projectId/allowlist",
@@ -132,7 +134,7 @@ const repo = obj({
   projectId:id, fullName:z.string(), status:z.enum(["active","paused","transfer"]),
   hubAccess: obj({
     allowed:z.boolean(),
-    reason:z.enum(["REPO_OWNER_OR_ADMIN","REPO_UNAVAILABLE","REPO_BLACKLISTED","REPO_WHITELISTED",
+    reason:z.enum(["REPO_OWNER_OR_ADMIN","REPO_UNAVAILABLE","REPO_BLACKLISTED","REPO_WHITELISTED","REPO_COLLABORATOR",
       "REPO_WHITELIST_REQUIRED","MIN_ROLE_MET","HUB_ROLE_TOO_LOW","ACCOUNT_DISABLED"]),
     role:hubRole,relation:z.enum(["owner","admin","developer","observer","none"]),
   }),
@@ -182,6 +184,10 @@ export const restOutput = {
   rotate:minted.extend({revokedAt:iso}),
   revoke:ok.extend({revokedAt:iso}),
   mine:obj({repos:detail.array(),nextCursor}),
+  syncRepos:obj({
+    bound:obj({projectId:id,repo:z.string(),status:z.enum(["active","paused"]),policy}).array(),
+    alreadyBoundCount:ms,
+  }),
   bind:obj({projectId:id,repo:z.string(),status:z.enum(["active","paused"]),policy}),
   policy:policy.extend({projectId:id,updatedAt:ms}),
   entries:obj({entries:entry.array(),nextCursor}),

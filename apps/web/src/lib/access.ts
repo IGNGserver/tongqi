@@ -142,6 +142,7 @@ export const ACCESS_REASON_META: Record<
 > = {
   REPO_OWNER_OR_ADMIN: { label: "仓库所有者/管理员", tone: "brand" },
   REPO_WHITELISTED: { label: "白名单授权", tone: "success" },
+  REPO_COLLABORATOR: { label: "GitHub 仓库协作者", tone: "success" },
   MIN_ROLE_MET: { label: "满足最低角色层级", tone: "info" },
   REPO_BLACKLISTED: { label: "黑名单拦截", tone: "danger" },
   REPO_WHITELIST_REQUIRED: { label: "需加入白名单", tone: "warning" },
@@ -155,6 +156,7 @@ export function accessReasonPillClass(reason: RepoAccessReason): string {
     case "REPO_OWNER_OR_ADMIN":
       return "tq-pill tq-pill-brand";
     case "REPO_WHITELISTED":
+    case "REPO_COLLABORATOR":
       return "tq-pill tq-pill-success";
     case "MIN_ROLE_MET":
       return "tq-pill tq-pill-info";
@@ -315,6 +317,15 @@ export function bindMyRepo(
     method: "POST",
     path: "/v1/my/repos",
     body: payload,
+    options
+  });
+}
+
+export function syncMyRepos(requestId: string, options?: CallOptions) {
+  return callRest<RestResponse<"syncRepos">>({
+    method: "POST",
+    path: "/v1/my/repos/sync",
+    body: { requestId },
     options
   });
 }

@@ -5,11 +5,18 @@ import { z } from "zod";
 import { ensure, fail, Fault } from "../../packages/coordination/errors.ts";
 import { transaction, type DB } from "../../packages/database/db.ts";
 import { client, verified } from "../../packages/github/client.ts";
-import { directory, type Admission, type Repository, type Roles } from "../../packages/github/directory.ts";
+import {
+  directory,
+  discoverInstallations,
+  type Admission,
+  type Repository,
+  type Roles,
+} from "../../packages/github/directory.ts";
 import type { Context, Task } from "../../packages/protocol/v1.ts";
 import type { Integration } from "./github.ts";
 import { identify, securityLog, syncMember } from "./access.ts";
-import { accessAudit, bumpPolicy, isSiteAdmin, lockHub, lockRepo } from "./hub.ts";
+import { accessAudit, bumpPolicy, canBind, hubMember, isSiteAdmin, lockHub, lockRepo } from "./hub.ts";
+import { replay, remember } from "./receipt.ts";
 
 type Project = {
   repo_id: number;
@@ -82,6 +89,29 @@ function people(db: DB) {
 async function applyRoles(db: DB, key: string, roles: Roles, now: number, people: Person[]) {
   const old = await db.rows<Member>("SELECT user_id,role FROM members WHERE project_id=? FOR UPDATE", key);
   const previous = new Map(old.map((m) => [m.user_id, m.role]));
+
+  // Persist all GitHub collaborators (including those who have not logged in yet)
+  // so first-time logins immediately inherit repo access and project membership.
+  const cached = await db.rows<{ github_id: number; role: "admin" | "developer" }>(
+    "SELECT github_id,role FROM github_repo_collaborators WHERE project_id=? FOR UPDATE",
+    key,
+  );
+  const cachedMap = new Map(cached.map((c) => [c.github_id, c.role]));
+  for (const [githubId, role] of roles) {
+    if (cachedMap.get(githubId) !== role) {
+      await db.run(
+        "INSERT INTO github_repo_collaborators(project_id,github_id,role) VALUES (?,?,?) ON DUPLICATE KEY UPDATE role=?",
+        key,
+        githubId,
+        role,
+        role,
+      );
+    }
+    cachedMap.delete(githubId);
+  }
+  for (const githubId of cachedMap.keys()) {
+    await db.run("DELETE FROM github_repo_collaborators WHERE project_id=? AND github_id=?", key, githubId);
+  }
 
   for (const { github_id, user_id } of people) {
     const role = roles.get(github_id);
@@ -229,6 +259,196 @@ export async function bindRepository(
   await applyRoles(db, projectId, roles, now, await people(db));
   await db.run("UPDATE github_projects SET status='active',checked_at=? WHERE project_id=?", now, projectId);
   return { projectId, repo: repo.full_name, status: "active", policy: { minRole: "user" } };
+}
+
+type DiscoveredBinding = { repo: Repository; roles: Roles };
+
+async function discoverAuthorizedBindings(
+  app: Integration,
+  githubId: number,
+  skipRepoIds: Set<number>,
+  installationId?: number,
+  onlyRepoIds?: Set<number>,
+): Promise<DiscoveredBinding[]> {
+  let admissions: Admission[];
+  try {
+    admissions = await discoverInstallations(app.config, app.send, installationId);
+  } catch {
+    fail("GITHUB_UNAVAILABLE");
+  }
+  const candidates = admissions.filter(
+    (a) => !skipRepoIds.has(a.repoId) && (!onlyRepoIds || onlyRepoIds.has(a.repoId)),
+  );
+  if (!candidates.length) return [];
+  let scan: Awaited<ReturnType<typeof directory>>;
+  try {
+    scan = await directory(app.config, app.send, candidates, true);
+  } catch {
+    fail("GITHUB_UNAVAILABLE");
+  }
+  const authorized: DiscoveredBinding[] = [];
+  for (const [repoId, repo] of scan.selected) {
+    const roles = scan.roles.get(repoId);
+    if (!roles) continue;
+    if (repo.owner.id === githubId || roles.githubAdmins.has(githubId)) {
+      authorized.push({ repo, roles });
+    }
+  }
+  return authorized.sort((a, b) => a.repo.full_name.localeCompare(b.repo.full_name));
+}
+
+export async function syncInstalledRepositories(
+  pool: Pool,
+  app: Integration | undefined,
+  token: string,
+  clock: () => number,
+  body: { requestId: string },
+) {
+  const key = JSON.stringify(["syncRepos", {}]);
+  const pre = await transaction(pool, async (db) => {
+    const s = await lockHub(db);
+    const actor = await identify(db, token, clock(), undefined, true);
+    ensure(!actor.agentId && !actor.sessionId, "UNAUTHENTICATED");
+    const { user } = actor;
+    ensure(canBind(user.hubRole, s.mode), "MODE_REPO_ADD_FORBIDDEN");
+    const cached = await replay(db, user.userId, key, body);
+    const active = await db.rows<{ repo_id: number }>(
+      `SELECT g.repo_id FROM github_projects g
+       JOIN repo_access_policies p ON p.project_id=g.project_id
+       WHERE g.app_id=? AND g.status='active'`,
+      app?.config.appId ?? 0,
+    );
+    return {
+      cached,
+      userId: user.userId,
+      githubId: user.githubId,
+      activeRepoIds: new Set(active.map((r) => r.repo_id)),
+    };
+  });
+  if (pre.cached) return pre.cached;
+  ensure(app, "GITHUB_UNAVAILABLE");
+  const discovered = await discoverAuthorizedBindings(app, pre.githubId, pre.activeRepoIds);
+  return transaction(pool, async (db) => {
+    const s = await lockHub(db, true);
+    const actor = await identify(db, token, clock(), undefined, true);
+    ensure(!actor.agentId && !actor.sessionId, "UNAUTHENTICATED");
+    const { user } = actor;
+    const now = clock();
+    ensure(canBind(user.hubRole, s.mode), "MODE_REPO_ADD_FORBIDDEN");
+    const cached = await replay(db, user.userId, key, body);
+    if (cached) return cached;
+    const bound: {
+      projectId: string;
+      repo: string;
+      status: "active" | "paused";
+      policy: { minRole: "user" };
+    }[] = [];
+    for (const item of discovered) {
+      const existing = await db.one<{ project_id: string; status: string }>(
+        "SELECT project_id,status FROM github_projects WHERE repo_id=? FOR UPDATE",
+        item.repo.id,
+      );
+      if (existing) {
+        const hasPolicy = await db.one(
+          "SELECT 1 FROM repo_access_policies WHERE project_id=?",
+          existing.project_id,
+        );
+        if (existing.status === "active" || hasPolicy) continue;
+      }
+      const created = await bindRepository(db, app.config.appId, item, now);
+      await accessAudit(
+        db,
+        now,
+        user.userId,
+        "repo.bind",
+        { before: null, after: created.policy, source: "github_sync" },
+        created.projectId,
+      );
+      bound.push({ ...created, status: "active", policy: { minRole: "user" } });
+    }
+    if (bound.length) await bumpPolicy(db);
+    const alreadyBoundRow = await db.one<{ cnt: number }>(
+      `SELECT COUNT(*) cnt FROM github_projects g
+       JOIN repo_access_policies p ON p.project_id=g.project_id
+       WHERE g.app_id=? AND g.status='active' AND (
+         g.account_id=? OR EXISTS (
+           SELECT 1 FROM members m WHERE m.project_id=g.project_id AND m.user_id=? AND m.role IN ('admin','owner')
+         )
+       )`,
+      app.config.appId,
+      user.githubId,
+      user.userId,
+    );
+    const alreadyBoundCount = Math.max(0, Number(alreadyBoundRow?.cnt ?? 0) - bound.length);
+    const result = { bound, alreadyBoundCount };
+    await remember(db, user.userId, key, body, result);
+    return result;
+  });
+}
+
+type AutoBindJob = {
+  installationId: number;
+  senderGithubId: number;
+  senderUserId: string;
+  onlyRepoIds?: Set<number>;
+};
+
+async function autoBindFromWebhook(
+  pool: Pool,
+  app: Integration,
+  clock: () => number,
+  job: AutoBindJob,
+) {
+  const activeRepoIds = await transaction(pool, async (db) => {
+    const rows = await db.rows<{ repo_id: number }>(
+      `SELECT g.repo_id FROM github_projects g
+       JOIN repo_access_policies p ON p.project_id=g.project_id
+       WHERE g.app_id=? AND g.status='active'`,
+      app.config.appId,
+    );
+    return new Set(rows.map((r) => r.repo_id));
+  });
+  const discovered = await discoverAuthorizedBindings(
+    app,
+    job.senderGithubId,
+    activeRepoIds,
+    job.installationId,
+    job.onlyRepoIds,
+  );
+  if (!discovered.length) return;
+  await transaction(pool, async (db) => {
+    const s = await lockHub(db, true);
+    const sender = await hubMember(db, job.senderUserId);
+    if (!sender?.enabled || sender.githubId !== job.senderGithubId || !canBind(sender.hubRole, s.mode)) {
+      return;
+    }
+    const now = clock();
+    let changed = false;
+    for (const item of discovered) {
+      const existing = await db.one<{ project_id: string; status: string }>(
+        "SELECT project_id,status FROM github_projects WHERE repo_id=? FOR UPDATE",
+        item.repo.id,
+      );
+      if (existing) {
+        const hasPolicy = await db.one(
+          "SELECT 1 FROM repo_access_policies WHERE project_id=?",
+          existing.project_id,
+        );
+        if (existing.status === "active" || hasPolicy) continue;
+      }
+      const created = await bindRepository(db, app.config.appId, item, now);
+      await accessAudit(
+        db,
+        now,
+        sender.userId,
+        "repo.bind",
+        { before: null, after: created.policy, source: "github_webhook" },
+        created.projectId,
+      );
+      changed = true;
+    }
+    if (changed) await bumpPolicy(db);
+  });
 }
 
 // Continue to scan bound projects after legacy admissions become read-only.
@@ -485,6 +705,7 @@ const payload = z.object({
   action: z.string().optional(),
   installation: ref.extend({ account: ref.optional(), app_id: z.int().positive().optional() }).optional(),
   organization: ref.optional(),
+  repositories: ref.array().optional(),
   repositories_added: ref.array().optional(),
   repository: ref.extend({ owner: ref.optional() }).optional(),
   repositories_removed: ref.array().optional(),
@@ -514,14 +735,16 @@ export async function directoryEvent(
   if (!changes.has(event)) return false;
   const data = verified(payload, raw);
   const appId = app.config.appId;
-  const refresh = await transaction(pool, async (db) => {
-    const legacy = (await lockHub(db, true)).schemaPhase !== "new_only";
+  const outcome = await transaction(pool, async (db) => {
+    const settings = await lockHub(db, true);
+    const legacy = settings.schemaPhase !== "new_only";
     await db.run("SELECT revision FROM github_directory WHERE singleton=1 FOR UPDATE");
     const authorization = event === "github_app_authorization";
     const transfer = event === "repository" && data.action === "transferred";
     const installationId = data.installation?.id;
     const removed = event === "installation_repositories" && data.action === "removed";
     const added = event === "installation_repositories" && data.action === "added";
+    const installed = event === "installation" && data.action === "created";
     const affected = removed ? data.repositories_removed : added ? data.repositories_added : undefined;
     if (authorization) {
       if (data.installation || data.repository || data.organization) return;
@@ -544,7 +767,25 @@ export async function directoryEvent(
                 (transfer || !data.repository.owner || data.repository.owner.id === a.ownerId))) &&
             (!affected || affected.some((r) => r.id === a.repoId)),
         );
-    if (!authorization && !matches.length) return;
+    let autoBind: AutoBindJob | undefined;
+    if ((installed || added) && installationId && data.sender) {
+      const senderRow = await db.one<{ user_id: string }>(
+        "SELECT user_id FROM github_users WHERE github_id=? AND active=1",
+        data.sender.id,
+      );
+      if (senderRow) {
+        const sender = await hubMember(db, senderRow.user_id);
+        if (sender?.enabled && canBind(sender.hubRole, settings.mode)) {
+          autoBind = {
+            installationId,
+            senderGithubId: data.sender.id,
+            senderUserId: sender.userId,
+            ...(added && affected ? { onlyRepoIds: new Set(affected.map((r) => r.id)) } : {}),
+          };
+        }
+      }
+    }
+    if (!authorization && !matches.length && !autoBind) return;
 
     const seen = await db.one<{ fingerprint: string }>(
       "SELECT fingerprint FROM github_directory_deliveries WHERE app_id=? AND delivery=?",
@@ -616,8 +857,28 @@ export async function directoryEvent(
         await db.run("UPDATE github_projects SET checked_at=0 WHERE project_id=?", p.project_id);
       }
     }
-    if (!suspended && !deleted && !removed) return { installationId, repos: matches.map((a) => a.repoId) };
+    const refresh =
+      !suspended && !deleted && !removed && matches.length
+        ? { installationId, repos: matches.map((a) => a.repoId) }
+        : undefined;
+    return { refresh, autoBind };
   });
-  if (refresh) await refreshSoon(pool, app, clock, refresh);
+  if (outcome?.autoBind) {
+    const running = autoBindFromWebhook(pool, app, clock, outcome.autoBind).catch(() =>
+      console.warn("GitHub auto-bind deferred"),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        running,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 3000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (outcome?.refresh) await refreshSoon(pool, app, clock, outcome.refresh);
   return true;
 }

@@ -592,29 +592,26 @@ async function run() {
     await ownerPage.getByTestId("revoke-mcp-token-btn").first().click();
     await ownerPage.getByText(/已吊销/).first().waitFor();
 
-    // 我的仓库: ← 上一步 stepper draft preservation + bind + precedence + allowlist/blacklist
+    // 我的仓库: auto-sync CTA + collapsed manual ID fallback draft preservation + bind + precedence
     await ownerPage.getByTestId("nav-my-repos").click();
     await ownerPage.getByTestId("panel-my-repos").waitFor();
+    await ownerPage.getByTestId("sync-github-repos-btn").waitFor();
+    await ownerPage.getByTestId("sync-github-repos-btn").click();
+    await ownerPage.getByText(/未发现新的待接入仓库|已同步完成/).waitFor();
     await ownerPage.getByTestId("toggle-bind-stepper-btn").click();
     await ownerPage.getByTestId("bind-repo-stepper").waitFor();
-    assert.equal(await ownerPage.getByTestId("onboarding-step-1-prev").count(), 0);
-    await ownerPage.getByTestId("onboarding-step-1-next").click();
-    await ownerPage.getByTestId("onboarding-step-2-prev").waitFor();
     await ownerPage.getByTestId("bind-repo-name-input").fill("org/step3-demo");
     await ownerPage.getByTestId("bind-install-id-input").fill("9001");
     await ownerPage.getByTestId("bind-repo-id-input").fill("7001");
 
-    // Walk backward and verify drafts persist
-    await ownerPage.getByTestId("onboarding-step-2-prev").click();
-    await ownerPage.getByTestId("onboarding-step-1-next").click();
+    // Collapse and reopen manual fallback; verify drafts persist
+    await ownerPage.getByTestId("toggle-bind-stepper-btn").click();
+    assert.equal(await ownerPage.getByTestId("bind-repo-stepper").count(), 0);
+    await ownerPage.getByTestId("toggle-bind-stepper-btn").click();
+    await ownerPage.getByTestId("bind-repo-stepper").waitFor();
     assert.equal(await ownerPage.getByTestId("bind-repo-name-input").inputValue(), "org/step3-demo");
     assert.equal(await ownerPage.getByTestId("bind-install-id-input").inputValue(), "9001");
     assert.equal(await ownerPage.getByTestId("bind-repo-id-input").inputValue(), "7001");
-
-    // Walk forward to step 3 and back to step 2 via ← 上一步
-    await ownerPage.getByTestId("onboarding-step-2-next").click();
-    await ownerPage.getByTestId("onboarding-step-3-prev").click();
-    assert.equal(await ownerPage.getByTestId("bind-repo-name-input").inputValue(), "org/step3-demo");
 
     // Submit bind & inspect precedence banner + policy + allowlist/blacklist
     await ownerPage.getByTestId("bind-repo-submit-btn").click();
@@ -681,8 +678,6 @@ async function run() {
     await userPage.getByTestId("toggle-bind-stepper-btn").waitFor();
     await userPage.getByTestId("toggle-bind-stepper-btn").click();
     await userPage.getByTestId("bind-repo-stepper").waitFor();
-    await userPage.getByTestId("onboarding-step-1-next").click();
-    await userPage.getByTestId("onboarding-step-2-prev").waitFor();
     await userPage.getByTestId("bind-repo-name-input").fill("org/user-demo");
     await userPage.getByTestId("bind-install-id-input").fill("9002");
     await userPage.getByTestId("bind-repo-id-input").fill("7002");

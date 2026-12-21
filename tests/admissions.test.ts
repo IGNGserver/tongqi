@@ -530,7 +530,8 @@ test("REST binding verifies the current GitHub owner/admin, preserves roles and 
   assert.equal((await list(user)).length, 2);
   await send("site/access-mode", "PATCH", owner, { mode: "private" }, 200);
   assert.equal((await bind(user, 3, 403)).error.code, "MODE_REPO_ADD_FORBIDDEN");
-  assert.equal((await list(await login(2))).length, 0);
+  assert.equal((await list(await login(2))).length, 2);
+  assert.equal((await list(await login(3))).length, 0);
   assert.equal((await list(user)).length, 2);
   assert.ok((await send("site/migration/reconcile", "POST", owner, {}, 202)).equivalent);
   assert.equal((await send("site/migration/cutover", "POST", owner, {}, 200)).schemaPhase, "new_only");

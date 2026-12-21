@@ -89,6 +89,23 @@ export async function enroll(db: DB, userId: string, now: number, bootstrap = fa
   ensure(member, "INTERNAL");
   if (member.hubRole === "owner") await bindOwnerGuard(db);
   await db.run("UPDATE repo_access_entries SET user_id=? WHERE github_id=? AND user_id IS NULL", userId, member.githubId);
+  const collabs = await db.rows<{ project_id: string; role: string }>(
+    `SELECT c.project_id,c.role
+     FROM github_repo_collaborators c
+     JOIN github_projects g ON g.project_id=c.project_id AND g.status='active'
+     WHERE c.github_id=?`,
+    member.githubId,
+  );
+  for (const row of collabs) {
+    await db.run(
+      `INSERT INTO members(project_id,user_id,role) VALUES (?,?,?)
+       ON DUPLICATE KEY UPDATE role=CASE WHEN role='owner' THEN role ELSE ? END`,
+      row.project_id,
+      userId,
+      row.role,
+      row.role,
+    );
+  }
   if (!old || old.hubRole !== member.hubRole || bootstrap)
     await accessAudit(db, now, userId, "hub.enroll", { before:old?.hubRole ?? null, after:member.hubRole }, null, userId);
   return member;
@@ -101,7 +118,7 @@ const ranks = { guest: 0, user: 1, hub_admin: 2, owner: 3 };
 
 type AccessFacts = {
   bound: boolean; status: string; ownerId: number; projectRole: ProjectRole | null;
-  blacklisted: boolean; whitelisted: boolean; minRole: MinRole;
+  blacklisted: boolean; whitelisted: boolean; collaborator?: boolean; minRole: MinRole;
 };
 
 export function evaluateRepoAccess(user: HubMember | undefined, repo: AccessFacts) {
@@ -112,13 +129,14 @@ export function evaluateRepoAccess(user: HubMember | undefined, repo: AccessFact
   if (repo.blacklisted) return { allowed: false, reason: "REPO_BLACKLISTED" };
   if (repo.whitelisted) return { allowed: true, reason: "REPO_WHITELISTED" };
   if (repo.minRole === "whitelist_only") return { allowed: false, reason: "REPO_WHITELIST_REQUIRED" };
+  if (repo.collaborator) return { allowed: true, reason: "REPO_COLLABORATOR" };
   if (ranks[user.hubRole] >= ranks[repo.minRole]) return { allowed: true, reason: "MIN_ROLE_MET" };
   return { allowed: false, reason: "HUB_ROLE_TOO_LOW" };
 }
 
-type RepoRow = Omit<AccessFacts, "bound"> & {
+type RepoRow = Omit<AccessFacts, "bound" | "collaborator"> & {
   projectId: string; name: string; fullName: string; installationId: number;
-  checkedAt: number; updatedAt: number | null; legacy: number;
+  checkedAt: number; updatedAt: number | null; legacy: number; collaborator: number;
 };
 
 export async function repoDecisions(db: DB, user: HubMember, now: number, projectId?: string, mcp = false) {
@@ -133,13 +151,14 @@ export async function repoDecisions(db: DB, user: HubMember, now: number, projec
     `SELECT p.id projectId,p.name,g.repo fullName,g.status,g.account_id ownerId,
       g.installation_id installationId,g.checked_at checkedAt,m.role projectRole,
       COALESCE(rp.min_role,'whitelist_only') minRole,rp.updated_at updatedAt,
-      (bl.github_id IS NOT NULL) blacklisted,(wl.github_id IS NOT NULL) whitelisted,${legacy} legacy
+      (bl.github_id IS NOT NULL) blacklisted,(wl.github_id IS NOT NULL) whitelisted,(grc.github_id IS NOT NULL) collaborator,${legacy} legacy
      FROM projects p JOIN github_projects g ON g.project_id=p.id
      JOIN github_users u ON u.user_id=? JOIN hub_access_settings s ON s.singleton=1
      LEFT JOIN members m ON m.project_id=p.id AND m.user_id=u.user_id
      LEFT JOIN repo_access_policies rp ON rp.project_id=p.id
      LEFT JOIN repo_access_entries bl ON bl.project_id=p.id AND bl.github_id=u.github_id AND bl.list_kind='blacklist'
      LEFT JOIN repo_access_entries wl ON wl.project_id=p.id AND wl.github_id=u.github_id AND wl.list_kind='whitelist'
+     LEFT JOIN github_repo_collaborators grc ON grc.project_id=p.id AND grc.github_id=u.github_id
      ${projectId ? "WHERE p.id=?" : ""} ORDER BY p.id FOR SHARE`,
     ...(mcp ? [] : [now]), user.userId, ...(projectId ? [projectId] : []),
   );
@@ -153,7 +172,7 @@ export async function repoDecisions(db: DB, user: HubMember, now: number, projec
     const retired = row.status === "transfer" || (row.updatedAt === null && row.status !== "active");
     const status = row.checkedAt > 0 && row.checkedAt > now - freshness ? row.status : "paused";
     const decision = evaluateRepoAccess(user, {
-      ...row, bound:true, whitelisted:!!(row.whitelisted || row.legacy), status,
+      ...row, bound:true, whitelisted:!!(row.whitelisted || row.legacy), collaborator:!!row.collaborator, status,
     });
     const role: ProjectRole = isOwner ? "owner" : row.projectRole ?? "developer";
     return { ...row, status, ...decision, role, bound:true, isOwner, manager, retired };
