@@ -43,7 +43,6 @@ import {
   callV1,
   checkHealth,
   formatErrorForUser,
-  generateUuid,
   IdempotentRequestTracker,
   TongqiApiError,
   type HealthStatus
@@ -385,6 +384,12 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   useEffect(() => {
     void loadHubRepos(hubReposSearch);
   }, [loadHubRepos, hubReposSearch]);
+
+  useEffect(() => {
+    if (nav !== "my-repos" && openBindRepoFlag) {
+      setOpenBindRepoFlag(false);
+    }
+  }, [nav, openBindRepoFlag]);
 
   const fetchContext = useCallback(
     async (projectId: string, tokenToUse: string, silent = false) => {
@@ -1074,11 +1079,18 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   async function handleCompleteAccessModeOnboarding() {
     setOnboardingBusy(true);
     setOnboardingError(null);
+    const requestId = idempotencyRef.current.getRequestId("onboarding_access_mode", {
+      mode: onboardingMode
+    });
     try {
-      await completeAccessModeOnboarding(onboardingMode, generateUuid(), { token: auth.token });
+      await completeAccessModeOnboarding(onboardingMode, requestId, { token: auth.token });
+      idempotencyRef.current.complete("onboarding_access_mode");
       await refreshAllHubData();
       setBannerInfo(`已保存站点访问模式：${ACCESS_MODE_META[onboardingMode].label}`);
     } catch (err) {
+      if (err instanceof TongqiApiError && err.code !== "INTERNAL") {
+        idempotencyRef.current.complete("onboarding_access_mode");
+      }
       setOnboardingError(formatErrorForUser(err, [auth.token]));
     } finally {
       setOnboardingBusy(false);

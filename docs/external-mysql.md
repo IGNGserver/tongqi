@@ -87,7 +87,7 @@ curl -fsS "http://127.0.0.1:${TONGQI_WEB_PORT:-3000}/health"
 docker compose --env-file .env.external -f compose.external.yaml down
 ```
 
-再次执行 `up --build --wait`（或仅重启服务）会再次执行迁移校验并继续使用外部 MySQL 中的项目、用户、任务和消息，证明持久化不依赖 Compose 数据卷。外部数据库自身的备份、恢复、扩容和高可用由部署者负责。
+再次执行 `up --build --wait`（或仅重启服务）会再次执行迁移校验并继续使用外部 MySQL 中的项目、用户、任务和消息，证明持久化不依赖 Compose 数据卷。外部数据库自身的备份、恢复、扩容和高可用由部署者负责；升级到含 008 的版本时的预检、备份、对账、cutover 与回滚步骤同样适用于外部 MySQL，见[008 迁移与回滚手册](access-model-runbook.md)（SQL 与备份命令改用 DBA 的 MySQL 客户端/备份流程）。
 
 ### 路由与端口契约
 
@@ -102,8 +102,8 @@ docker compose --env-file .env.external -f compose.external.yaml down
 `tests/acceptance/external-mysql.sh` 是自包含的真实 Docker Compose / MySQL 验收脚本，需要本机已安装 Docker、Docker Compose v2、Node 24 和 `openssl`，并已缓存默认镜像 `mysql:8.4.7`（可用 `TONGQI_TEST_MYSQL_IMAGE` 覆盖为已有的固定镜像）。脚本会：
 
 1. 用唯一随机名字创建隔离 Docker 网络和独立 MySQL 8.4 容器，创建空数据库和仅有上述库级权限的 `tongqi` 用户，复制其 `public_key.pem` 并通过只读挂载和 `MYSQL_SERVER_PUBLIC_KEY_FILE` 提供给同契。
-2. 用 `compose.external.yaml` 启动外部模式栈，确认 Compose 只有 `server`/`web`、没有 `db`，容器环境没有 `MYSQL_SOCKET`，从空库迁移后经 Web 代理完成安装和管理员绑定。只有隔离测试栈挂载模拟 GitHub 的脚本。邀请管理员本人，批准测试仓库，经 GitHub 模拟登录和目录同步后开会话，写任务、范围和消息并读回。
-3. 移除安装口令再重建外部栈（外部 MySQL 保持运行），用同一个 GitHub 账号重新登录并核对管理员身份，读回数据、再次写入，检查迁移数量不重复及应用日志未泄漏生成的口令或密钥。
+2. 用 `compose.external.yaml` 启动外部模式栈，确认 Compose 只有 `server`/`web`、没有 `db`，容器环境没有 `MYSQL_SOCKET`，从空库迁移后经 Web 代理完成安装和站长绑定。只有隔离测试栈挂载模拟 GitHub 的脚本。通过兼容的旧准入接口邀请管理员本人并批准测试仓库（`dual_read` 下的受信管理员审批路径），经 GitHub 模拟登录和目录同步后开会话，写任务、范围和消息并读回。
+3. 移除安装口令再重建外部栈（外部 MySQL 保持运行），用同一个 GitHub 账号重新登录并核对站长身份，读回数据、再次写入，检查迁移数量不重复及应用日志未泄漏生成的口令或密钥。
 4. 再用 `compose.yaml` 启动内置 MySQL/socket 栈，写入后停止并重启整个内置栈，验证默认路径迁移、socket 连接和数据卷持久化未退化。
 
 脚本只清理自己创建的随机网络、MySQL 容器、Compose 项目、测试镜像和卷；失败时也只按本次记录的随机名称清理，不触碰其他容器、卷或仓库 `.env`。

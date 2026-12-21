@@ -348,6 +348,7 @@ export function MyReposPanel({
       if (
         auth.origin !== "https://github.com" ||
         auth.pathname !== "/login/oauth/authorize" ||
+        auth.searchParams.get("state") !== start.state ||
         auth.searchParams.get("redirect_uri") !== location.origin + "/github/callback"
       ) {
         throw Error("回调地址校验失败，请检查反向代理配置。");
@@ -439,7 +440,7 @@ export function MyReposPanel({
         {!canAddRepo ? (
           <div className="tq-callout tq-callout-warning">
             <span>
-              当前模式下你不能绑定新仓库（纯私有模式仅限「站长」绑定，审批模式需「普通用户」及以上）。你仍可管理下方已有仓库的访问规则。
+              当前模式下你不能绑定新仓库（公开/审批模式需「普通用户」及以上，纯私有模式仅限「站长」绑定）。你仍可管理下方已有仓库的访问规则。
             </span>
           </div>
         ) : null}

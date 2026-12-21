@@ -185,12 +185,32 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   assert.equal((await call(user,"site/users?enabled=false&q=fixture7")).users[0]?.userId,removedUser.userId);
   const transfer = "site/ownership/transfer";
   await call(owner,transfer,"POST",{targetUserId:pending.userId},400,"INVALID");
+  // Self-transfer and disabled-account targets are rejected without touching the owner row.
+  await call(owner,transfer,"POST",{targetUserId:owner.userId.toUpperCase()},400,"INVALID");
+  await call(owner,transfer,"POST",{targetUserId:removedUser.userId},400,"INVALID");
   await call(user,transfer,"POST",{targetUserId:user.userId},403,"OWNER_REQUIRED");
   const races = await Promise.all([user,guest].map(u => send(owner,transfer,"POST",{targetUserId:u.userId.toUpperCase()})));
   assert.deepEqual(races.map(r=>r.status).sort(),[200,403]);
   const successor = races[0].status === 200 ? user : guest;
   assert.equal((await session(successor)).user.hubRole,"owner");
   assert.equal((await session(owner)).user.hubRole,"hub_admin");
+  // The owner_guard invariant holds at the database level: exactly one owner row
+  // pinned to the guard singleton, github_hub_admin mirrors it, old owner demoted.
+  await transaction(pool,async db => {
+    assert.deepEqual(
+      await db.rows("SELECT user_id,owner_guard FROM hub_members WHERE role='owner'"),
+      [{user_id:successor.userId,owner_guard:1}],
+    );
+    assert.deepEqual(await db.rows("SELECT * FROM hub_owner_guard"),[{singleton:1}]);
+    assert.equal(
+      (await db.one<{github_id:number}>("SELECT github_id FROM github_hub_admin WHERE singleton=1"))?.github_id,
+      successor.githubId,
+    );
+    assert.deepEqual(
+      await db.one("SELECT role,explicit_role FROM hub_members WHERE user_id=?",owner.userId),
+      {role:"hub_admin",explicit_role:1},
+    );
+  });
   const migration = "site/migration";
   await call(successor,migration+"/cutover","POST",{},409,"MIGRATION_NOT_READY");
   assert.equal((await call(owner,migration+"/reconcile","POST",{},202)).equivalent,false);
@@ -200,19 +220,57 @@ test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and ro
   assert.equal((await call(owner,migration)).canCutover,true);
   await call(owner,migration+"/cutover","POST",{},403,"OWNER_REQUIRED");
   await call(successor,migration+"/cutover","POST",{});
-  assert.equal((await call(owner,migration)).schemaPhase,"new_only");
+  const cut = await call(owner,migration);
+  assert.equal(cut.schemaPhase,"new_only");
+  assert.equal(cut.legacyFallbackEnabled,false);
+  assert.equal(cut.canCutover,false);
+  assert.equal((await call(successor,"site/settings")).legacy.fallbackEnabled,false);
+  // new_only refuses to re-enable compatibility fallback until an explicit rollback.
+  await call(successor,"site/settings","PATCH",{settings:{legacyFallbackEnabled:true}},409,"MIGRATION_NOT_READY");
+  assert.equal((await call(successor,"site/settings")).legacy.fallbackEnabled,false);
   await call(successor,migration+"/rollback","POST",{});
-  assert.equal((await call(owner,migration)).schemaPhase,"dual_read");
+  const back = await call(owner,migration);
+  assert.equal(back.schemaPhase,"dual_read");
+  assert.equal(back.legacyFallbackEnabled,true);
+  assert.equal(back.canCutover,false);
+  assert.equal((await call(successor,"site/settings")).legacy.fallbackEnabled,true);
+  // The restored owner can transfer ownership back; the old owner keeps a login token.
+  await call(successor,transfer,"POST",{targetUserId:owner.userId});
+  assert.equal((await session(owner)).user.hubRole,"owner");
+  assert.equal((await session(successor)).user.hubRole,"hub_admin");
+  assert.equal((await call(owner,"site/settings")).legacy.fallbackEnabled,true);
+  await transaction(pool,async db => {
+    assert.deepEqual(
+      await db.rows("SELECT user_id,owner_guard FROM hub_members WHERE role='owner'"),
+      [{user_id:owner.userId,owner_guard:1}],
+    );
+    assert.deepEqual(await db.rows("SELECT * FROM hub_owner_guard"),[{singleton:1}]);
+    assert.equal(
+      (await db.one<{github_id:number}>("SELECT github_id FROM github_hub_admin WHERE singleton=1"))?.github_id,
+      owner.githubId,
+    );
+    assert.deepEqual(
+      await db.one("SELECT role,explicit_role FROM hub_members WHERE user_id=?",successor.userId),
+      {role:"hub_admin",explicit_role:1},
+    );
+  });
   await transaction(pool,async db => {
     const audit = await db.rows<{operation:string;detail:object}>("SELECT operation,detail FROM hub_access_audit");
-    assert.equal(audit.filter(a=>a.operation === "site.transfer").length,1);
+    assert.equal(audit.filter(a=>a.operation === "site.transfer").length,2);
     assert.equal(audit.filter(a=>a.operation === "site.delete").length,1);
+    assert.equal(audit.filter(a=>a.operation === "migration.cutover").length,1);
+    assert.equal(audit.filter(a=>a.operation === "migration.rollback").length,1);
+    const phases = audit.filter(a=>a.operation.startsWith("migration."))
+      .map(a=>[a.operation,a.detail as {before:string;after:string}] as const);
+    assert.ok(phases.some(([op,d])=>op === "migration.cutover" && d.before === "dual_read" && d.after === "new_only"));
+    assert.ok(phases.some(([op,d])=>op === "migration.rollback" && d.before === "new_only" && d.after === "dual_read"));
     const settingsAudit = audit.filter(a=>a.operation === "site.settings").map(a=>a.detail as {
       before:{fallback:boolean;siteName:string|null};after:{fallback:boolean;siteName:string|null};
     });
     assert.ok(settingsAudit.some(d=>d.before.siteName === null && d.after.siteName === "fixture"));
     assert.ok(settingsAudit.some(d=>d.before.fallback === true && d.after.fallback === false));
-    assert.ok(!JSON.stringify(audit).includes(owner.token));
+    for (const secret of [owner.token,successor.token,pending.token,removedUser.token])
+      assert.ok(!JSON.stringify(audit).includes(secret));
     assert.deepEqual((await db.rows<{role:string}>("SELECT role FROM members WHERE project_id=?",p.projectId)).map(r=>r.role),["admin"]);
   });
 });

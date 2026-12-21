@@ -1673,13 +1673,15 @@ export function createMockHub(options = {}) {
           ownerUser: userObj
         });
         project.repos.add(body.repo);
-        ensureRepoPolicy(project, actor.githubId, body.installationId);
+        // Real REST bind creates the policy with the default `user` threshold.
+        const rp = ensureRepoPolicy(project, actor.githubId, body.installationId);
+        rp.minRole = "user";
         status = 201;
         data = {
           projectId: project.projectId,
           repo: body.repo,
           status: "active",
-          policy: { minRole: "whitelist_only" }
+          policy: { minRole: "user" }
         };
         break;
       }

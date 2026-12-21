@@ -31,9 +31,9 @@ function parse(op:RestRequest["op"], input:unknown) {
 }
 
 function repoView(row:Repo, user:HubMember, details:boolean) {
-  const {projectId,fullName,status,allowed,reason,ownerId,installationId,minRole,isOwner,manager} = row;
+  const {projectId,fullName,status,allowed,reason,ownerId,installationId,minRole,isOwner,manager,retired} = row;
   const relation = isOwner ? "owner" : row.projectRole ?? "none";
-  const canManagePolicy = manager || isSiteAdmin(user.hubRole);
+  const canManagePolicy = !retired && (manager || isSiteAdmin(user.hubRole));
   return {
     projectId,fullName,status,
     hubAccess:{allowed,reason,role:user.hubRole,relation},
@@ -110,7 +110,9 @@ async function dashboard(
     case "mine": {
       const mine = req.op === "mine";
       const all = await repoDecisions(db,user,now);
-      const managed = all.filter(r => admin || r.manager);
+      // Retired tombstones keep their UUID for re-binding; they are not manageable
+      // repositories and must not show up as if a policy could be edited.
+      const managed = all.filter(r => !r.retired && (admin || r.manager));
       // The repo_owner/repo_admin overlay can manage a repo even as a Hub guest;
       // everyone else below `user` has no "my repos" surface.
       if (mine) ensure(user.hubRole !== "guest" || managed.length > 0,"FORBIDDEN");
@@ -144,8 +146,18 @@ async function dashboard(
       return result;
     }
     case "revoke": {
+      const issued = await db.one<{userId:string;projectId:string|null;revokedAt:number|null}>(
+        "SELECT user_id userId,project_id projectId,revoked_at revokedAt FROM hub_mcp_tokens WHERE token_id=?",
+        params.tokenId,
+      );
       const result = await revokeToken(db,id,params.tokenId,admin,now);
-      await accessAudit(db,now,id,"mcp.revoke",{tokenId:params.tokenId,after:"revoked"});
+      // Self-revocation targets the caller; an admin may revoke a disabled user's
+      // token, so record the actual token owner, project scope and before/after state.
+      await accessAudit(db,now,id,"mcp.revoke",{
+        tokenId:params.tokenId,
+        before:issued ? issued.revokedAt === null ? "active" : "revoked" : null,
+        after:"revoked",
+      },issued?.projectId ?? null,issued?.userId ?? null);
       return result;
     }
     default: return site(db,user,s,req,params.userId,now);
@@ -180,7 +192,7 @@ async function execute(
     return {...pre,binding:await verifyBinding(app,req.body,pre.githubId)};
   })() : undefined;
   return transaction(pool,async db => {
-    const s = await lockHub(db,!!write || op === "migration");
+    const s = await lockHub(db,!!write);
     if (projectId) await lockRepo(db,projectId);
     const actor = await identify(db,token,clock(),undefined,true);
     ensure(!actor.agentId && !actor.sessionId,"UNAUTHENTICATED");
@@ -191,7 +203,13 @@ async function execute(
     const repo = projectId ? (await repoDecisions(db,user,now,projectId))[0] : undefined;
     if (projectId) {
       ensure(repo,"REPO_NOT_FOUND");
-      if (op !== "repo") ensure(isSiteAdmin(user.hubRole) || repo.manager,"REPO_POLICY_FORBIDDEN");
+      if (op !== "repo") {
+        // Policy/list writes need a live binding (or an existing policy row for a
+        // suspended repo). A retired/unbound tombstone is only re-bindable through
+        // the verified POST /v1/my/repos flow, never through policy resurrection.
+        ensure(!repo.retired,"REPO_NOT_FOUND");
+        ensure(isSiteAdmin(user.hubRole) || repo.manager,"REPO_POLICY_FORBIDDEN");
+      }
     }
     if (write) {
       const cached = await replay(db,id,key,write);

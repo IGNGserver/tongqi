@@ -88,6 +88,7 @@ export function SiteAdminPanel({
   const [siteNameDraft, setSiteNameDraft] = useState("");
   const [fallbackDraft, setFallbackDraft] = useState(true);
   const [transferTargetId, setTransferTargetId] = useState("");
+  const [transferUsers, setTransferUsers] = useState<SiteUser[]>([]);
 
   const idempotencyRef = useRef(new IdempotentRequestTracker());
 
@@ -149,6 +150,16 @@ export function SiteAdminPanel({
     }
   }, [token, isOwner]);
 
+  const loadTransferCandidates = useCallback(async () => {
+    if (!isOwner) return;
+    try {
+      const res = await listSiteUsers({ enabled: "true", limit: 100 }, { token });
+      setTransferUsers(res.users);
+    } catch (err) {
+      setError(formatErrorForUser(err, [token]));
+    }
+  }, [token, isOwner]);
+
   useEffect(() => {
     if (!canManageSite) return;
     setError(null);
@@ -157,9 +168,9 @@ export function SiteAdminPanel({
     if (tab === "migration") void loadMigration();
     if (tab === "owner" && isOwner) {
       void loadSettings();
-      void loadUsers();
+      void loadTransferCandidates();
     }
-  }, [canManageSite, tab, isOwner, loadMode, loadUsers, loadMigration, loadSettings]);
+  }, [canManageSite, tab, isOwner, loadMode, loadUsers, loadMigration, loadSettings, loadTransferCandidates]);
 
   if (!canManageSite) {
     return (
@@ -211,6 +222,9 @@ export function SiteAdminPanel({
       setNotice(
         `已将 ${target.login ? `@${target.login}` : target.githubId} 的中枢角色更新为「${HUB_ROLE_META[nextRole].label}」。`
       );
+      // Changing your own role must refresh capabilities/nav immediately instead
+      // of waiting for a manual reload.
+      if (target.userId === session?.user.userId) await onSessionRefresh();
     } catch (err) {
       setError(formatErrorForUser(err, [token]));
     } finally {
@@ -236,6 +250,9 @@ export function SiteAdminPanel({
         prev.map((u) => (u.userId === target.userId ? { ...u, enabled: updated.enabled } : u))
       );
       setNotice(nextEnabled ? `已恢复账号 ${display}。` : `已停用账号 ${display} 并吊销其令牌。`);
+      // Self-disable revokes the login grant; refresh so the disabled screen
+      // replaces the now-invalid dashboard instead of showing stale actions.
+      if (target.userId === session?.user.userId) await onSessionRefresh();
     } catch (err) {
       setError(formatErrorForUser(err, [token]));
     } finally {
@@ -329,7 +346,7 @@ export function SiteAdminPanel({
   }
 
   async function handleTransferOwnership() {
-    const candidate = users.find((u) => u.userId === transferTargetId);
+    const candidate = transferUsers.find((u) => u.userId === transferTargetId);
     if (!candidate) return;
     const display = candidate.login ? `@${candidate.login}` : `ID ${candidate.githubId}`;
     if (
@@ -355,7 +372,7 @@ export function SiteAdminPanel({
     }
   }
 
-  const transferableCandidates = users.filter((u) => u.enabled && u.hubRole !== "owner");
+  const transferableCandidates = transferUsers.filter((u) => u.enabled && u.hubRole !== "owner");
 
   return (
     <div className="tq-stack-lg" data-testid="panel-site-admin">

@@ -98,15 +98,17 @@ export async function site(
            (u.active AND h.enabled) enabled,h.last_login_at lastLoginAt
          FROM hub_members h JOIN github_users u ON u.user_id=h.user_id
          WHERE (? IS NULL OR h.role=?) AND (? IS NULL OR (u.active AND h.enabled)=?)
-         ORDER BY h.user_id`,
+         ORDER BY h.user_id FOR SHARE`,
          role ?? null,role ?? null,enabled ?? null,Number(enabled === "true"),
       );
       const result = page(users.filter(u => !q || u.login?.toLowerCase().includes(q.toLowerCase())),request.body);
       const list = [];
       for (const row of result.items) {
-        const member = await hubMember(db,row.userId);
-        const count = member?.enabled ? (await repoDecisions(db,member,now)).filter(r => r.allowed).length : 0;
-        list.push({...row,enabled:!!row.enabled,authorizedRepoCount:count});
+        const member: HubMember = {
+          userId:row.userId, githubId:row.githubId, login:row.login, hubRole:row.hubRole, enabled:!!row.enabled,
+        };
+        const count = member.enabled ? (await repoDecisions(db,member,now)).filter(r => r.allowed).length : 0;
+        list.push({...row,enabled:member.enabled,authorizedRepoCount:count});
       }
       return {users:list,nextCursor:result.nextCursor};
     }

@@ -146,12 +146,17 @@ export async function repoDecisions(db: DB, user: HubMember, now: number, projec
   return rows.map(row => {
     const isOwner = user.githubId === row.ownerId || row.projectRole === "owner";
     const manager = isOwner || row.projectRole === "admin";
+    // Retired/unbound tombstones keep their UUID for a verified re-bind, but they
+    // have no policy row (retireProject deletes it) and must not be manageable.
+    // A paused repo that still has a policy is merely suspended/stale and remains
+    // manageable by its managers/site admins.
+    const retired = row.status === "transfer" || (row.updatedAt === null && row.status !== "active");
     const status = row.checkedAt > 0 && row.checkedAt > now - freshness ? row.status : "paused";
     const decision = evaluateRepoAccess(user, {
       ...row, bound:true, whitelisted:!!(row.whitelisted || row.legacy), status,
     });
     const role: ProjectRole = isOwner ? "owner" : row.projectRole ?? "developer";
-    return { ...row, status, ...decision, role, bound:true, isOwner, manager };
+    return { ...row, status, ...decision, role, bound:true, isOwner, manager, retired };
   });
 }
 export async function repoDecision(db: DB, user: HubMember, projectId: string, now: number, mcp = false) {
