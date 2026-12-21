@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { FluentProviderShell } from "@/components/FluentProviderShell";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
+import "./redesign.css";
 
 export const metadata: Metadata = {
   title: "同契 · Tongqi — 多项目 AI 协作看板",
