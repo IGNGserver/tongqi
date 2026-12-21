@@ -89,16 +89,23 @@ export async function enroll(db: DB, userId: string, now: number, bootstrap = fa
   ensure(member, "INTERNAL");
   if (member.hubRole === "owner") await bindOwnerGuard(db);
   await db.run("UPDATE repo_access_entries SET user_id=? WHERE github_id=? AND user_id IS NULL", userId, member.githubId);
-  await db.run(
-    `INSERT INTO members(project_id,user_id,role)
-     SELECT c.project_id,?,c.role
+  const collabs = await db.rows<{ project_id: string; role: string }>(
+    `SELECT c.project_id,c.role
      FROM github_repo_collaborators c
      JOIN github_projects g ON g.project_id=c.project_id AND g.status='active'
-     WHERE c.github_id=?
-     ON DUPLICATE KEY UPDATE role=VALUES(role)`,
-    userId,
+     WHERE c.github_id=?`,
     member.githubId,
   );
+  for (const row of collabs) {
+    await db.run(
+      `INSERT INTO members(project_id,user_id,role) VALUES (?,?,?)
+       ON DUPLICATE KEY UPDATE role=CASE WHEN role='owner' THEN role ELSE ? END`,
+      row.project_id,
+      userId,
+      row.role,
+      row.role,
+    );
+  }
   if (!old || old.hubRole !== member.hubRole || bootstrap)
     await accessAudit(db, now, userId, "hub.enroll", { before:old?.hubRole ?? null, after:member.hubRole }, null, userId);
   return member;

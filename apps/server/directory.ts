@@ -100,9 +100,10 @@ async function applyRoles(db: DB, key: string, roles: Roles, now: number, people
   for (const [githubId, role] of roles) {
     if (cachedMap.get(githubId) !== role) {
       await db.run(
-        "INSERT INTO github_repo_collaborators(project_id,github_id,role) VALUES (?,?,?) ON DUPLICATE KEY UPDATE role=VALUES(role)",
+        "INSERT INTO github_repo_collaborators(project_id,github_id,role) VALUES (?,?,?) ON DUPLICATE KEY UPDATE role=?",
         key,
         githubId,
+        role,
         role,
       );
     }
