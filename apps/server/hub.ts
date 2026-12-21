@@ -170,12 +170,13 @@ export async function repoDecisions(db: DB, user: HubMember, now: number, projec
     // A paused repo that still has a policy is merely suspended/stale and remains
     // manageable by its managers/site admins.
     const retired = row.status === "transfer" || (row.updatedAt === null && row.status !== "active");
-    const status = row.checkedAt > 0 && row.checkedAt > now - freshness ? row.status : "paused";
+    const isStale = !(row.checkedAt > 0 && row.checkedAt > now - freshness);
+    const status = isStale ? "paused" : row.status;
     const decision = evaluateRepoAccess(user, {
       ...row, bound:true, whitelisted:!!(row.whitelisted || row.legacy), collaborator:!!row.collaborator, status,
     });
     const role: ProjectRole = isOwner ? "owner" : row.projectRole ?? "developer";
-    return { ...row, status, ...decision, role, bound:true, isOwner, manager, retired };
+    return { ...row, status, isStale, ...decision, role, bound:true, isOwner, manager, retired };
   });
 }
 export async function repoDecision(db: DB, user: HubMember, projectId: string, now: number, mcp = false) {
