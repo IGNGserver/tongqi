@@ -224,10 +224,13 @@ try {
     projectId,
   );
   await page.getByTestId("sidebar-repo-zz/other").click();
+  await page.waitForURL(/\/r\/zz\/other/);
+  await nav("nav-admin");
   await page.getByTestId("admin-tab-members").click();
   await visible("zz/other");
   assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
   await page.getByTestId("sidebar-repo-demo/atlas").click();
+  await page.waitForURL(/\/r\/demo\/atlas/);
   await visible("demo/atlas");
   await expectLockedWizard(async () => {
     await page.getByTestId("user-menu-trigger").click();
