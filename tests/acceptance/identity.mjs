@@ -21,6 +21,8 @@ export function acceptanceIdentity(repo) {
       const p=await fixture.project(admin.userId,"${repo}",${seed});
       const other=await fixture.project(admin.userId,"zz/other",${seed + 1});
       await fixture.role(p,dev.userId,"developer");
+      // MCP evaluates explicit/new ACLs only: mirror the migration-imported grant.
+      await fixture.access(p,dev.githubId);
       console.log(JSON.stringify({admin,dev,p,other,repository:{id:${seed},full_name:"${repo}",owner:{id:42}}}));
     } finally {await pool.end();}
   `;

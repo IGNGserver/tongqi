@@ -318,10 +318,16 @@ try {
   assert.equal((await loggedOut).status(), 200);
   actor = { ...owner, id: 735 };
   await button("使用 GitHub 登录").click();
-  await page.getByText(/登录未完成/).waitFor();
+  // Step 2 keeps OAuth open for authenticated GitHub identities. An account
+  // without repository grants still reaches the dashboard with an empty state.
+  await page.getByTestId("user-menu-trigger").waitFor();
+  const guestLoggedOut = page.waitForResponse(origin + "/v1/logout");
+  await page.getByTestId("user-menu-trigger").click();
+  await page.getByTestId("user-menu-signout").click();
+  assert.equal((await guestLoggedOut).status(), 200);
   actor = owner;
   await button("使用 GitHub 登录").click();
-  await panel.waitFor();
+  await page.getByTestId("user-menu-trigger").waitFor();
   assert.deepEqual(
     (await admin()).map((row) => row.github_id),
     [owner.id],

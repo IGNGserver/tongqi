@@ -37,7 +37,8 @@ const install = installation.extend({
   suspended_at: z.iso.datetime({ offset: true }).nullable(),
 });
 export type Repository = z.infer<typeof repo> & { installationId: number };
-export type Roles = Map<number, "admin" | "developer">;
+// Maintain maps to project admin for compatibility, but only GitHub admin may bind.
+export type Roles = Map<number, "admin" | "developer"> & { githubAdmins: Set<number> };
 
 async function pages<T extends { id: number }>(read: Read, path: string, schema: z.ZodType<T>) {
   const all = new Map<number, T>();
@@ -102,8 +103,11 @@ async function collaborators(read: Read, r: Repository) {
   await checkIdentity();
   const rows = await pages(read, path + "/collaborators?affiliation=all", collaborator);
   await checkIdentity();
-  const roles: Roles = new Map();
+  const roles: Roles = Object.assign(new Map<number, "admin" | "developer">(), {
+    githubAdmins: new Set<number>(),
+  });
   for (const { id, permissions: p } of rows) {
+    if (p.admin) roles.githubAdmins.add(id);
     if (p.admin || p.maintain) roles.set(id, "admin");
     else if (p.push || p.triage) roles.set(id, "developer");
   }

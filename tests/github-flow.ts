@@ -206,6 +206,19 @@ export async function githubFlow(pool: Pool) {
   assert.equal(project.role, "developer");
   assert.equal((await list(admin.token))[0].role, "admin");
   assert.equal((await call("github_status", {}, admin.token)).admin, true);
+  // MCP evaluates explicit/new ACLs only. A real migrated site backfills active
+  // legacy proofs into repo_access_entries at migration time.
+  await transaction(pool, (db) =>
+    db.run(
+      `INSERT INTO repo_access_entries(project_id,list_kind,github_id,user_id,created_at)
+       SELECT gp.project_id,'whitelist',u.github_id,u.user_id,?
+       FROM github_projects gp JOIN github_users u ON u.github_id=72
+       WHERE gp.app_id=? AND gp.repo_id=?`,
+      clock(),
+      config.appId,
+      repo.id,
+    ),
+  );
   const p = { projectId: project.projectId };
   const device = { ...p, device: "fixture", harness: "Codex" };
   const write = () => ({ ...p, requestId: randomUUID() });
@@ -264,7 +277,9 @@ export async function githubFlow(pool: Pool) {
   now += freshness;
   await call("get_context", p, user.token, 403);
   await call("heartbeat", p, session.token, 403);
-  assert.equal((await rpc(session.token)).status, 403);
+  const staleRpc = await rpc(session.token);
+  assert.equal(staleRpc.status, 200);
+  assert.equal(staleRpc.data.error.data.code, "MCP_REPO_UNAVAILABLE");
   assert.deepEqual(await list(user.token), []);
   available = true;
   await synchronize(pool, integration, clock);

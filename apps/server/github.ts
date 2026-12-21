@@ -1,4 +1,7 @@
-import { approvedMember } from "../../packages/database/admissions.ts";
+import { hookManager } from "../../packages/github/webhook.ts";
+import { hubUser } from "./directory.ts";
+import { accessAudit, lockHub, lockRepo, repoDecision } from "./hub.ts";
+import { replay, remember } from "./receipt.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
 import { transaction, type DB } from "../../packages/database/db.ts";
@@ -62,8 +65,10 @@ export async function administer(
   app?: Integration,
 ) {
   const p = c.body.projectId;
-  const key = digest(token);
-  const local = <T>(fn: (db: DB, a: Actor) => Promise<T>) =>
+  if (c.op === "start_github_app" || c.op === "connect_github_app")
+    return appRequest(pool, app, token, clock, c.body);
+
+  const local = <T,>(fn: (db: DB, a: Actor) => Promise<T>) =>
     transaction(pool, async (db) => {
       const actor = await authorize(db, token, p, clock);
       ensure(management(actor), "FORBIDDEN");
@@ -96,11 +101,9 @@ export async function administer(
       ensure(
         await db.one(
           `SELECT 1 FROM github_projects g JOIN github_users u ON u.user_id=? AND u.active=1
-        JOIN members m ON m.user_id=u.user_id AND m.project_id=g.project_id
-        ${approvedMember} WHERE hp.expires>? AND m.role IN ('admin','owner') AND u.github_id=?
+        ${hookManager} AND u.github_id=?
         AND g.project_id=? AND g.app_id=? AND g.installation_id=? AND g.account_id=? AND g.repo_id=? AND g.repo=?`,
           link.owner_id,
-          clock(),
           link.github_user,
           p,
           link.app_id,
@@ -129,8 +132,58 @@ export async function administer(
       return describe(await published(db, p), { ...link, synced: a.now }, c.body.pr);
     });
   }
-  const repo = c.body.repo;
-  const available = async (db: DB) => {
+}
+
+type AppRequest = {
+  projectId: string;
+  repo?: string;
+  requestId?: string;
+  state?: string;
+  code?: string;
+};
+
+// Legacy and REST entry points share the state binding, one-use burn and live authorization.
+// A site policy manager can configure an integration but receives no pull or check data here.
+export async function appRequest(
+  pool: Pool,
+  app: Integration | undefined,
+  token: string,
+  clock: () => number,
+  body: AppRequest,
+) {
+  ensure(app, "GITHUB_UNAVAILABLE");
+  const p = body.projectId;
+  const key = digest(token);
+  const op = body.state ? "connect_github_app" : "start_github_app";
+  const receipt = body.requestId ? { ...body, requestId: body.requestId } : null;
+  const local = <T,>(fn: (db: DB, a: Actor, repo: string) => Promise<T>) =>
+    transaction(pool, async (db) => {
+      await lockHub(db, true);
+      await lockRepo(db, p);
+      const now = clock();
+      const user = await hubUser(db, token, now);
+      const decision = await repoDecision(db, user, p, now);
+      ensure("fullName" in decision, "NOT_FOUND");
+      ensure(decision.reason !== "REPO_UNAVAILABLE" && (decision.manager || user.admin), "FORBIDDEN");
+      ensure(body.repo === undefined || body.repo === decision.fullName, "NOT_FOUND");
+      const actor = {
+        userId: user.userId,
+        projectId: p,
+        name: decision.name,
+        role: decision.role,
+        sessionId: null,
+        agentId: null,
+        now,
+      };
+      return fn(db, actor, decision.fullName);
+    });
+  const done = async (db: DB, a: Actor, repo: string, result: object) => {
+    await audit(db, a, op, repo);
+    await accessAudit(db, a.now, a.userId, op, { linked: op === "connect_github_app" }, p);
+    if (receipt) await remember(db, a.userId, op, receipt, result);
+    return result;
+  };
+  const available = async (db: DB, repo: string) => {
     ensure(await db.one("SELECT repo FROM repos WHERE project_id=? AND repo=?", p, repo), "NOT_FOUND");
     ensure(
       !(await db.one("SELECT id FROM github_app_links WHERE project_id=? AND repo=?", p, repo)),
@@ -138,9 +191,10 @@ export async function administer(
     );
     ensure(!(await db.one("SELECT id FROM github_hooks WHERE project_id=? AND repo=?", p, repo)), "CONFLICT");
   };
-  if (c.op === "start_github_app")
-    return local(async (db, a) => {
-      await available(db);
+  if (op === "start_github_app")
+    return local(async (db, a, repo) => {
+      if (receipt) await replay(db, a.userId, op, receipt);
+      await available(db, repo);
       const start = begin(app.config);
       await db.run(
         "DELETE FROM github_app_states WHERE expires<=? OR (digest=? AND project_id=? AND repo=?)",
@@ -157,22 +211,25 @@ export async function administer(
         repo,
         a.now + 300000,
       );
-      await audit(db, a, c.op, repo);
-      return start;
+      return done(db, a, repo, { ...start, expiresAt: new Date(a.now + 300000).toISOString() });
     });
   // Burn the state before contacting GitHub, even if the exchange fails.
-  const { expiry, expected } = await local(async (db, a) => {
-    await available(db);
+  const { state: nonce, code } = body;
+  ensure(nonce && code, "INVALID");
+  const pending = await local(async (db, a, repo) => {
+    const cached = receipt && (await replay(db, a.userId, op, receipt));
+    if (cached) return { cached };
+    await available(db, repo);
     const state = await db.one<{ expires: number }>(
       `SELECT expires FROM github_app_states
       WHERE nonce=? AND digest=? AND project_id=? AND repo=? FOR UPDATE`,
-      digest(c.body.state),
+      digest(nonce),
       key,
       p,
       repo,
     );
     ensure(state && state.expires > a.now, "FORBIDDEN");
-    await db.run("DELETE FROM github_app_states WHERE nonce=?", digest(c.body.state));
+    await db.run("DELETE FROM github_app_states WHERE nonce=?", digest(nonce));
     const expected = await db.one<Pick<Link, "installation_id" | "repo_id" | "account_id" | "github_user">>(
       `SELECT g.installation_id,g.repo_id,g.account_id,u.github_id github_user FROM github_projects g
        JOIN github_users u ON u.user_id=? WHERE g.project_id=? AND g.app_id=? AND g.repo=?`,
@@ -182,11 +239,13 @@ export async function administer(
       repo,
     );
     ensure(expected, "FORBIDDEN");
-    return { expiry: state.expires, expected };
+    return { expiry: state.expires, expected, repo };
   });
-  const identity = await remote.authorize(repo, c.body.code, c.body.state, expected);
-  return local(async (db, a) => {
-    ensure(expiry > a.now, "FORBIDDEN");
+  if ("cached" in pending) return pending.cached;
+  const identity = await client(app.config, app.send).authorize(pending.repo, code, nonce, pending.expected);
+  return local(async (db, a, repo) => {
+    ensure(pending.expiry > a.now && pending.repo === repo, "FORBIDDEN");
+    if (receipt) ensure(!(await replay(db, a.userId, op, receipt)), "CONFLICT");
     ensure(
       await db.one(
         `SELECT project_id FROM github_projects WHERE project_id=? AND repo_id=?
@@ -207,7 +266,7 @@ export async function administer(
       ),
       "FORBIDDEN",
     );
-    await available(db);
+    await available(db, repo);
     const id = randomUUID();
     await db.run(
       `INSERT INTO github_app_links
@@ -226,7 +285,13 @@ export async function administer(
     );
     await db.run("DELETE FROM github_app_states WHERE project_id=? AND repo=?", p, repo);
     await reconcile(db, p);
-    await audit(db, a, c.op, repo);
-    return describe(await published(db, p), await lookup(db, id));
+    return done(db, a, repo, {
+      linkId: id,
+      repo,
+      installationId: identity.installation_id,
+      repositoryId: identity.repo_id,
+      syncedAt: null,
+      ...(receipt ? {} : { pulls: [] }),
+    });
   });
 }

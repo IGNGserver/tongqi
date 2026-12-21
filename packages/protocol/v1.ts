@@ -1,3 +1,4 @@
+import { accessErrors, mode, hubRole } from "./access.ts";
 import { z } from "zod";
 
 const obj = z.strictObject;
@@ -131,8 +132,8 @@ export const output = {
   list_hub_admissions: obj({ users:personScope.array(), repositories:repositoryScope.array() }),
   set_hub_user: ok,
   set_hub_repository: ok,
-  start_github_login: obj({state:appState,binding:appState,authorizeUrl:z.url()}),
-  finish_github_login: signedIn,
+  start_github_login: obj({state:appState,binding:appState,authorizeUrl:z.url(),expiresAt:time}),
+  finish_github_login: signedIn.extend({ githubId,hubRole,hubAccessMode:mode,onboardingRequired:z.boolean() }),
   github_status: obj({
     githubId, admin:z.boolean(), installUrl:z.url(), pending:label.array().nullable(),
     transfers:transfer.array(), stale:z.boolean(),
@@ -142,7 +143,7 @@ export const output = {
   issue_cli_code: obj({code:appState}),
   redeem_cli_code: signedIn,
   list_github_apps: obj({slug:label.nullable(), links:appLink.array()}),
-  start_github_app: obj({state:appState, authorizeUrl:z.url()}),
+  start_github_app: obj({state:appState, authorizeUrl:z.url(), expiresAt:time}),
   connect_github_app: appLink,
   sync_github_app: appLink,
   disconnect_github_app: ok,
@@ -165,7 +166,7 @@ export const tools = [
   "send_message", "finish_task"
 ] as const;
 export const failure = obj({ error: obj({
-  code: z.enum(["INVALID", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "CYCLE",
+  code: z.enum([...accessErrors,"INVALID", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "CYCLE",
     "DEPENDENCY_PENDING", "EXCLUSIVE_BUSY", "NOT_OWNER", "STALE_SESSION", "INTERNAL"]),
   message: text
 }) });

@@ -1,5 +1,4 @@
-import { approvedMember } from "../../packages/database/admissions.ts";
-import { freshness } from "../../packages/github/directory.ts";
+import { lockHub, repoDecisions } from "./hub.ts";
 import { identity, isIdentityCall } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
@@ -98,25 +97,25 @@ async function execute(db: DB, c: Call, token: string, mcp: boolean, clock: () =
     fail("FORBIDDEN");
   if (c.op === "logout") return logout(db, digest(token));
   if (c.op === "list_projects") {
-    const { userId } = await identify(db, token, clock());
+    await lockHub(db);
+    const { user } = await identify(db, token, clock());
+    const rows = await repoDecisions(db, user, clock());
     return {
-      projects: await db.rows(
-        `SELECT p.id projectId,p.name,m.role FROM projects p
-         JOIN members m ON m.project_id=p.id JOIN github_projects g ON g.project_id=p.id
-         JOIN github_users u ON u.user_id=m.user_id ${approvedMember}
-         WHERE hp.expires>? AND m.user_id=? AND g.status='active' AND g.checked_at>0 AND g.checked_at>? ORDER BY p.name`,
-        clock(),
-        userId,
-        clock() - freshness,
-      ),
+      projects: rows.filter(r => r.allowed).map(({projectId, name, role}) => ({projectId, name, role}))
+        .sort((a,b) => a.name.localeCompare(b.name)),
     };
   }
   const b = c.body;
   const a = await authorize(db, token, b.projectId, clock);
   if (mcp) ensure(a.sessionId, "FORBIDDEN");
+  return executeActor(db, a, c, token);
+}
+
+export async function executeActor(db: DB, a: Actor, c: Call, token: string) {
+  const b = c.body;
   if (c.op === "record_merge" || c.op === "revoke_webhook") ensure(management(a), "FORBIDDEN");
   if (!("requestId" in b)) return dispatch(db, a, c);
-  const key = [b.projectId, digest(token), b.requestId];
+  const key = [a.projectId, digest(token), b.requestId];
   const fingerprint = digest(JSON.stringify([c.op, b]));
   const receipt = await db.one<{ fingerprint: string; response: unknown }>(
     "SELECT fingerprint,response FROM receipts WHERE project_id=? AND digest=? AND request_id=?",
@@ -144,6 +143,11 @@ export function service(pool: Pool, clock: () => number = Date.now, app?: Integr
     const call = { op, body: parsed.data } as Call;
     try {
       if (isIdentityCall(call)) {
+        if (!app && (call.op === "start_github_login" || call.op === "finish_github_login")) {
+          const unavailable = new Fault("GITHUB_UNAVAILABLE");
+          if (call.op === "start_github_login") unavailable.status = 503;
+          throw unavailable;
+        }
         ensure(app, "FORBIDDEN");
         return output[call.op].parse(await identity(pool, app, call, token, clock));
       }

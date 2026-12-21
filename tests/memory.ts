@@ -12,6 +12,9 @@ export function memoryDatabase(seedLegacy?: (db: DatabaseSync) => void) {
     .sort()) {
     if (file === "006_hub_admissions.sql") seedLegacy?.(db);
     const sql = readFileSync(new URL(file, dir), "utf8")
+      .replaceAll(":now", String(Date.now()))
+      .replaceAll(" ENGINE=InnoDB", "")
+      .replace(/UNIQUE KEY \w+ \(/g, "UNIQUE (")
       .replace(/,\s*INDEX \w+ \([^)]*\)/g, "")
       .replaceAll("BIGINT AUTO_INCREMENT PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
       .replace(/ENUM\([^)]+\)/g, "TEXT")
@@ -42,8 +45,9 @@ export function memoryDatabase(seedLegacy?: (db: DatabaseSync) => void) {
             );
           const rows = db.prepare(query).all(...args);
           for (const row of rows)
-            for (const col of ["body", "response", "message"])
-              if (typeof row[col] === "string") row[col] = JSON.parse(row[col]);
+            for (const col of ["body", "response", "message", "detail", "top_level"])
+              if (typeof row[col] === "string" && (col !== "detail" || row[col].startsWith("{")))
+                row[col] = JSON.parse(row[col]);
           return [rows];
         },
       };

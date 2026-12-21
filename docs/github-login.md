@@ -1,6 +1,6 @@
 # 同契 GitHub 登录、项目同步与迁移
 
-本版新增迁移 `007_hub_setup.sql`，用于保存安装进度和加密的 App 配置。从 006 升级时保留已有用户、管理员和准入记录。旧文档中有关密码、手动创建项目、添加仓库和分配角色的操作在本版本停用。已通过只读 JSON 配置的实例保留原有登录与准入，请直接阅读[原有配置](#原有配置)。
+本版新增迁移 `008_access_model.sql`，增加 `public`/`approval`/`private` 三种访问模式、`guest`/`user`/`hub_admin`/`owner` 四种角色、仓库黑白名单与 `min_role`、单 owner 约束、MCP 令牌与访问审计；迁移 `007_hub_setup.sql` 继续保存安装进度和加密的 App 配置。008 对旧库保留 `approval` 兼容默认、已知用户与旧证明可见性，只把未过期且归属/安装一致的旧证明回填为白名单。旧文档中有关密码、手动创建项目、添加仓库和分配角色的操作在本版本停用；旧准入清单接口保留兼容。已通过只读 JSON 配置的实例保留原有登录与准入，请直接阅读[原有配置](#原有配置)。
 
 ## 首次安装
 
@@ -31,15 +31,22 @@
 
 ## 独立站点与准入
 
-每个站点独占一套数据库、密钥和 GitHub.com App。跨个人与组织使用时，运营者选择 [Public 可见性](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private)，无需上架 Marketplace。任何人都可能在 GitHub 端安装。本站仅接纳管理员明确核准的数字 ID。数据库里已有其他 App 的准入时，服务拒绝启动。不要把同一个 App 给多个站点共用。
+每个站点独占一套数据库、密钥和 GitHub.com App。跨个人与组织使用时，运营者选择 [Public 可见性](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private)，无需上架 Marketplace。任何人都可能在 GitHub 端安装。008 起任何通过 GitHub 验证的用户都可登录并进入看板，实际可见范围由访问模式、站点角色与仓库 ACL 决定；默认 `approval` 模式让新登录用户以隐式 `guest` 进入，由管理员在站内提权或通过仓库白名单/策略授权。旧的数字 ID 准入清单继续兼容，已存在于 `hub_users` 的用户成为隐式 `user`。数据库里已有其他 App 的准入时，服务拒绝启动。不要把同一个 App 给多个站点共用。
 
-1. 中枢管理员在空项目页或「项目与凭据」展开「管理本站准入」。以可信渠道核对用户数字 ID 和拟接入仓库所属的个人或组织数字 ID，分别邀请每个成员，包括需要协作的管理员本人。用户可以属于多个归属范围。未获邀请的普通人无法取得本站登录或 CLI 码。邀请本身不授予项目角色。
+1. 站点 `owner` 在首次引导选择访问模式（`public`/`approval`/`private`），之后由 `hub_admin`/`owner` 在站点设置调整；`private` 模式仅 `owner` 可绑定新仓库。所有者可在用户管理页修改角色、启停与软删除；`owner` 唯一且不可被降级、停用或删除。旧版“管理本站准入”仍可邀请数字 ID、批准仓库，效果等同于隐式 `user`/仓库白名单；需要精细控制时使用仓库黑名单、白名单与 `min_role`（`whitelist_only` 最严格，`guest < user < hub_admin < owner`）。用户可以属于多个归属范围。未获邀请的普通 GitHub 用户仍可登录，但在 `approval` 下通常是 `guest`，只能看到公开信息或获授权仓库。
 2. 个人仓库所有者或组织管理员点击「选择仓库并安装 GitHub App」，选择目标账号和 Only select repositories。申请组织 Members 需要组织所有者处理首次安装。具体审批依 [GitHub 组织策略](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party)。普通成员无需安装。不要交付任何密钥。
-3. 仓库管理者通过可信渠道提交安装 ID、归属账号 ID、仓库 ID。安装 ID 可在 GitHub 安装设置页面核对，仓库管理者可用自己的已认证终端运行 `gh api repos/OWNER/REPO --jq '[.owner.id,.id]'` 查看归属和仓库 ID，个人运行 `gh api user --jq .id` 核对本人 ID。运营者核对后逐仓批准，安装与具体仓库在同一条记录中生效。没有全账号通配授权，新增仓库、重装换 ID 都要分别审核。更换绑定需先撤销旧批准。
-4. 管理员点击「重新同步 GitHub 权限」。成员以自己的账号重新登录。启用 SAML 的组织先建立有效 SSO 会话。登录仅临时使用用户令牌，按已批准的安装核验 [用户实际可访问的仓库](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token)。核验成功的个人证明最多有效 8 小时，与目录检查分开计时。证明过期后网页、CLI、Agent、MCP 及关联的事件写入均暂停，需本人再次 OAuth。CLI 换码、心跳和目录刷新不会续期。
-5. 撤销成员仅影响对应归属。普通用户失去最后一个范围后注销全部登录和未兑换的码。撤销仓库会停用该项目、撤销项目凭据与集成，保留任务、消息、历史和 UUID。停用整个安装需逐条撤销该安装下的仓库，或在 GitHub 卸载。管理员可以管理本站清单和确认转移，但查看项目也要满足同一套成员和 GitHub 权限检查。
+3. 仓库管理者通过可信渠道提交安装 ID、归属账号 ID、仓库 ID。安装 ID 可在 GitHub 安装设置页面核对，仓库管理者可用自己的已认证终端运行 `gh api repos/OWNER/REPO --jq '[.owner.id,.id]'` 查看归属和仓库 ID，个人运行 `gh api user --jq .id` 核对本人 ID。运营者核对后逐仓批准，安装与具体仓库在同一条记录中生效。没有全账号通配授权，新增仓库、重装换 ID 都要分别审核。更换绑定需先撤销旧批准。008 起也可由仓库 owner/admin 通过 `POST /v1/my/repos` 在 GitHub 验证后直接绑定，`private` 模式下仅 `owner` 可绑新仓库；被移除/转移/卸载退役的项目保留 UUID，重新验证绑定会复用同一项目或通过 `confirm_github_transfer` 完成转移确认。
+4. 管理员点击「重新同步 GitHub 权限」。成员以自己的账号重新登录。启用 SAML 的组织先建立有效 SSO 会话。登录仅临时使用用户令牌，按已批准的安装核验 [用户实际可访问的仓库](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token)。核验成功的个人证明最多有效 8 小时，与目录检查分开计时。`dual_read` 阶段旧证明仍作为 HTTP REST/旧读取路径的兼容回退，证明过期后这些路径暂停；MCP 请求只认站点角色、仓库策略与白名单，不依赖 `hub_proofs`，cutover 后所有路径均只认显式 ACL。CLI 换码、心跳和目录刷新不会续期。
+5. 撤销成员范围仍影响对应归属；`set_hub_user allow=false` 会撤销该归属下的旧证明/导入白名单，并仅把由旧清单派生的隐式 `user` 降为 `guest`，显式站点角色不变。普通用户失去最后一个范围后注销全部登录和未兑换的码。撤销仓库会退役项目、撤销项目凭据与集成，保留任务、消息、历史和 UUID；008 的仓库策略、白名单、成员与 MCP 令牌同时清理。停用整个安装需逐条撤销该安装下的仓库，或在 GitHub 卸载。管理员可以管理本站清单和确认转移，但查看项目也要满足同一套角色和 GitHub 权限检查。
 
 本站管理员只维护准入清单。GitHub 端安装、组织审批和协作者管理均由各自管理者操作。当前版本通过站外渠道核验申请，没有站内委托审批或自动邀请。服务器和数据库运维者仍有基础设施级访问能力。请勿接入无法接受这一信任边界的仓库。
+
+## 008 访问模型、对账与回滚
+
+- **首次安装与旧库默认**：全新数据库运行 008 后为 `approval`、`onboarding_complete=0`，首个 `owner` 必须在 `/v1/onboarding/access-mode` 选择模式后才能 cutover。已有用户、项目、`hub_repositories`、`hub_users`、`github_users` 或 `github_hub_admin` 的库标记 `onboarding_complete=1`，默认 `approval`，不强制重新引导；原有 `github_hub_admin` 成为唯一 `owner`。005 之前没有管理员但有用户的旧库，在迁移 008 后仍可通过 `TONGQI_GH_BOOTSTRAP_ID` 或配置外层安装流程建立首个 owner（要求当前无 owner 且无 `github_hub_admin`）。
+- **回填范围**：只把 `expires > now` 的 `hub_proofs` 回填为 `repo_access_entries` 白名单（`created_by IS NULL`），并要求 proving 用户的 `hub_users(account_id)`、`hub_repositories` 与 `github_projects` 的归属/安装 ID 一致；跨账号、错安装、过期证明不回填。旧 `hub_users` 用户获隐式 `user`（`explicit_role=0`），其它已知 GitHub 用户获 `guest`；历史用户、项目、任务和消息保留。重复执行/中断重跑幂等。对账要求每个仍有效的旧证明都有活跃白名单行；迁移后重新登录续期 8 小时的旧证明在到期前会以 `missingWhitelist` 阻塞 cutover，若希望保留该用户访问，管理员需先为其添加仓库白名单；否则等待证明过期后再对账。
+- **新增与退役生命周期**：`new_only` 阶段绑定/解绑/策略/白名单/MCP 令牌/用户角色与启停/owner 转移/引导/站点设置走 REST；旧 `set_hub_user`、`set_hub_repository` 等写入旧准入表返回 `CONFLICT`，保留的旧接口只读或用于确认转移。转移、安装/仓库移除、卸载、换归属会暂停并退役项目、清空策略/白名单/成员/项目凭据、保留 UUID；重新验证绑定复用同一 UUID，转移确认由 `confirm_github_transfer` 在 `new_only` 下自动发现新 owner 的 App 安装后完成，无需写旧 `hub_repositories`。
+- **回滚**：停写并备份，检查 `new_only` 期间新增/修改的授权与角色，执行 `POST /v1/site/migration/rollback` 进入 `dual_read`（恢复旧回退路径）；回滚后的目录扫描和事件匹配仍包含 `new_only` 期间绑定并带策略的项目。若需退回旧程序，再停写、另存数据并恢复同点旧库与旧版本。不要直接用旧版程序连接已 cutover 的库。
 
 ## 原有配置
 
@@ -54,7 +61,7 @@
 
 由操作员通过受信任的独立渠道核实指定人员及其 GitHub 数字用户 ID。在上述文件增加 `TONGQI_GH_BOOTSTRAP_ID`，值为该正整数的十进制字符串。让指定人员通过 GitHub 登录，在“项目与凭据”或空项目页核对显示的 ID 和“中枢管理员”。查验 `github_hub_admin` 的唯一记录和 `github_audit` 中的 `admin.bootstrap`，随后移除配置中的引导项并重新加载服务。其他人先登录不会获得管理员身份。更改引导值不会覆盖已有管理员。未指定该项时不会自动选人。
 
-该角色管理本站准入清单，查看待确认的仓库 ID、目标归属 ID 并确认转移。项目读取、管理和签发凭据仍须通过对应仓库的协作权限检查。管理员失去 GitHub 账号时，应由受信任的数据库维护者在停服和备份后，核验新账号的 OAuth 记录、记录变更审计并单独交接唯一绑定。切勿开放“下一位登录者接管”。
+该引导仅在没有 `owner` 且没有 `github_hub_admin` 时生效；008 之后旧库已有管理员时不会再自动选人。引导建立的用户成为唯一 `owner` 并记录 `github_hub_admin`、`owner_guard` 与审计。项目读取、管理和签发凭据仍须通过对应仓库的访问判定与协作权限检查。`owner` 失去 GitHub 账号时，应通过 `POST /v1/site/ownership/transfer` 在单事务中转移给另一启用用户；数据库维护者在停服和备份后直接改绑需同时维护 `owner_guard`、`hub_members`、`github_hub_admin` 与审计。切勿开放“下一位登录者接管”。
 
 ## 从 005 升级到 006
 
@@ -85,7 +92,7 @@ node apps/server/migrate-identities.ts < reviewed-ids.json
 }
 ```
 
-工具应用现有迁移并在单独事务中预绑定。相同映射可重复执行，冲突或不存在的目标会中止整批预绑定。核对 `github_audit` 的 `migration.user` 与 `migration.repository`。用户首次 OAuth 验证前为 inactive。预绑定不产生准入。完成 006 的审批和核验后需重新签发 Agent。已撤销的凭据不复活。
+工具先应用现有迁移（包含 008 访问模型），再在单独事务中预绑定。预绑定用户首次 OAuth 前为 inactive，008 对账只统计 active 且缺 member 的用户，因此不会阻塞 cutover。相同映射可重复执行，冲突或不存在的目标会中止整批预绑定。核对 `github_audit` 的 `migration.user` 与 `migration.repository`。用户首次 OAuth 验证前为 inactive。预绑定不产生准入；008 后首次登录仍按访问模式获得隐式角色（旧库已标记完成引导，无 owner 时由引导 ID 建立 owner）。完成审批和核验后需重新签发 Agent。已撤销的凭据不复活。
 
 切换后先核对用户 ID、仓库 ID 与项目 UUID，再核对未完成任务、历史和权限。若需回滚，停写并另存切换后数据，恢复切换前的备份及配套旧版本，重新核对凭据失效策略。旧备份可能包含过去仍有效的凭据，恢复后先作废再开放访问。不要直接用旧程序读写迁移后的库。
 
@@ -95,7 +102,7 @@ node apps/server/migrate-identities.ts < reviewed-ids.json
 - 在空项目页或“项目与凭据”选择仓库并安装。组织安装请求未批准时，申请人仅可看到自己获邀范围内的[待审批组织](https://docs.github.com/en/rest/apps/apps#list-installation-requests-for-the-authenticated-app)。无法查询时显示未知。没有申请记录也可能是组织尚未选择该仓库。GitHub 批准后还需完成本站逐仓批准和成员登录核验。
 - 一个 GitHub 仓库 ID 对应一个项目 UUID。仅注册已批准且成功核验的新仓库。公开可见、只读或未获授权的人不能加入。triage、write 对应 developer，maintain、admin 对应 admin。自定义角色按 GitHub 返回的基础权限判断。项目管理员可管理集成、撤销项目 Agent 和记录合入。仓库及成员变更在 GitHub 上操作。
 - CLI 先在网页生成一次性登录码。在可信终端运行 `tongqi login --code-stdin`，通过标准输入提供登录码并结束输入。不要将码放在命令参数、日志或共享配置中。码的有效期为 60 秒，重复生成替换旧码。兑换后是独立的人类登录，可用 `tongqi logout` 注销。用 `tongqi projects` 和 `tongqi project use <projectId>` 选择项目。原有 Agent、设备、会话和 MCP 认证协议保持不变。
-- 账号和仓库改名不改变 UUID。仓库归属 ID 变化会暂停项目、撤销旧成员与凭据。中枢管理员核对接收方、仓库 ID、历史共享范围及新归属 ID 后，在页面确认。服务器重新读取当前安装和角色，确认对象必须完全一致。先撤销原批准，批准新归属、安装及仓库组合，重新同步并核对转移目标。历史移交未获同意时维持隔离。App 被移除或停用时暂停项目，保留数据与审计，同归属重新获批并通过对账和个人核验后恢复，已撤销的凭据保持失效。
+- 账号和仓库改名不改变 UUID。仓库归属 ID 变化会暂停项目、撤销旧成员与凭据。中枢管理员核对接收方、仓库 ID、历史共享范围及新归属 ID 后，在页面确认。服务器重新读取当前安装和角色，确认对象必须完全一致。`dual_read` 下先撤销原批准，批准新归属、安装及仓库组合，重新同步并核对转移目标；`new_only` 下旧批准写入停用，转移事件保留待转移状态与 UUID，新 owner 安装 App 后调用 `confirm_github_transfer` 即可由服务发现新安装、校验当前 owner/admin 与成员角色并激活项目。历史移交未获同意时维持隔离。App 被移除或停用时暂停项目，保留数据与审计，同归属重新获批并通过对账和个人核验后恢复，已撤销的凭据保持失效。
 
 ## 对账和故障处理
 
@@ -111,4 +118,4 @@ GitHub 用户撤销授权和仓库协作者变化是独立的。用户撤权事�
 
 ## 验证
 
-使用 Node 24 和隔离依赖运行 `node --test tests/setup.test.ts tests/admissions.test.ts tests/identity.test.ts tests/contract.test.ts tests/rules.test.ts`。身份测试使用内存 SQLite 适配器、进程内 HTTP、模拟 GitHub OAuth 和 REST、签名事件及模拟 WebSocket。它不验证 MySQL 的锁和 DDL。可在具备 Docker 的隔离测试环境运行 `node --test tests/service.test.ts tests/github-app.test.ts` 复核 MySQL 和网络行为。前端运行 `npm --prefix apps/web test`，本地模拟回调的浏览器用例位于 `apps/web/tests/e2e.mjs`。在有 Docker 的独立构建副本设置 `CHROMIUM_PATH` 并运行 `bash tests/acceptance/compose.sh`，通过真实 Web 首页和模拟 GitHub 检查首次安装、重启恢复、错误账号拒绝和正常登录。另可运行 `bash tests/acceptance/external-mysql.sh` 检查两种数据库部署。生产服务没有测试登录入口。
+使用 Node 24 和隔离依赖运行 `node --test tests/setup.test.ts tests/admissions.test.ts tests/identity.test.ts tests/access-mcp.test.ts tests/contract.test.ts tests/rules.test.ts`。身份测试使用内存 SQLite 适配器、进程内 HTTP、模拟 GitHub OAuth 和 REST、签名事件及模拟 WebSocket。它不验证 MySQL 的锁和 DDL。可在具备 Docker 的隔离测试环境运行 `node --test tests/service.test.ts tests/github-app.test.ts tests/access-model.test.ts tests/access-migration.test.ts` 复核 MySQL、008 回填/对账和网络行为。前端运行 `npm --prefix apps/web test`，本地模拟回调的浏览器用例位于 `apps/web/tests/e2e.mjs`。在有 Docker 的独立构建副本设置 `CHROMIUM_PATH` 并运行 `bash tests/acceptance/compose.sh`，通过真实 Web 首页和模拟 GitHub 检查首次安装、重启恢复、错误账号拒绝和正常登录。另可运行 `bash tests/acceptance/external-mysql.sh` 检查两种数据库部署。生产服务没有测试登录入口。

@@ -191,8 +191,9 @@ test(
     ]);
     assert.equal(init.result.serverInfo.name, "tongqi");
     assert.ok(list.result.tools.some((x) => x.name === "claim_task"));
-    assert.equal(cross.result.isError, true);
-    assert.equal(decoded(cross).error.code, "FORBIDDEN");
+    assert.equal(cross.result, undefined);
+    assert.equal(cross.error.code, -32030);
+    assert.equal(cross.error.data.code, "MCP_REPO_ACCESS_REVOKED");
     assert.equal(admin.error.code, -32602);
     t.diagnostic("roles, cross-project HTTP/MCP denial and tool allowlist passed");
     const { task: up } = await a.cli(

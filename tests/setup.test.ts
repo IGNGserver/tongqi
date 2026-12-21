@@ -207,7 +207,7 @@ test("setup is closed without independent server secrets, HTTPS and the operator
   await post("setup/unlock", { token: secret() }, 401);
   await post("setup/manifest", { binding: nonce() }, 401);
   await post("setup/finish", { binding: nonce(), state: nonce(), code: secret() }, 401);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   assert.equal(remote.calls, 0);
   assert.deepEqual(await admin(), []);
 });
@@ -285,7 +285,7 @@ test("reject organizations, wrong sites, excess permissions and changed ownershi
   await exchange(binding, "authorize", 403);
   remote.current = { ...app, owner: { ...owner, id: owner.id + 1 } };
   await exchange(binding, "authorize", 403);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   await post("setup/reset", { binding });
   await post("setup/authorize", { binding }, 409);
   assert.equal((await unlock()).app, null);
@@ -318,7 +318,7 @@ test("clean install resumes, verifies personal GitHub ID, activates once and kee
     expiresAt: new Date(clock() + 86_400_000).toISOString(),
   });
   await post("setup/convert", body, 409);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   await ping(404);
   await assert.rejects(restart({ ...env, TONGQI_SETUP_KEY: secret() }), /Cannot open/);
   await restart();
@@ -338,6 +338,9 @@ test("clean install resumes, verifies personal GitHub ID, activates once and kee
     users: [],
     repositories: [],
   });
+  assert.equal(auth.hubRole, "owner");
+  assert.equal(auth.hubAccessMode, "approval");
+  assert.equal(auth.onboardingRequired, true);
   await post("setup/finish", finish, 409);
   await post("setup/reset", { binding }, 409);
   await unlock(409);
@@ -349,7 +352,7 @@ test("clean install resumes, verifies personal GitHub ID, activates once and kee
   await unlock(409);
   assert.deepEqual(await post("list_projects", {}, 200, origin, auth.token), { projects: [] });
   remote.person = { ...owner, id: owner.id + 1 };
-  await login(403);
+  assert.equal((await login()).hubRole, "guest");
   await post(
     "set_hub_user",
     { githubId: remote.person.id, ownerId: 79, allow: true },
@@ -411,7 +414,7 @@ test("a lost external mount cannot reopen a configured site even before its firs
   assert.deepEqual(await post("setup/status"), { phase: "locked", reason: "existing" });
   await unlock(409);
   await post("setup/manifest", { binding }, 409);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   assert.deepEqual(await admin(), []);
 });
 
@@ -483,7 +486,7 @@ test("cancel, token rotation and restart invalidate stale bindings without exten
   assert.equal(expired.expired, true);
   assert.equal(expired.app, null);
   await post("setup/authorize", { binding: expired.binding }, 409);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   assert.deepEqual(await admin(), []);
 });
 
@@ -508,7 +511,7 @@ test("failed GitHub calls consume the callback and failed login grants roll back
   );
   const aborted = await exchange(binding, "authorize", 500);
   await post("setup/finish", aborted.body, 409);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   assert.deepEqual(await admin(), []);
   await transaction(pool, async (db) => {
     for (const table of ["users", "github_users", "credentials", "github_audit"])
@@ -536,7 +539,7 @@ test("another unlock or a session expiry during verification prevents a late com
     advance(5000);
   };
   await exchange(retry.binding, "authorize", 401);
-  await post("start_github_login", {}, 403);
+  await post("start_github_login", {}, 503);
   assert.deepEqual(await admin(), []);
   remote.duringVerification = undefined;
   await exchange((await unlock()).binding, "authorize");
@@ -549,7 +552,7 @@ test("a configured site keeps its original admin, repository approvals and invit
   await restart({}, legacy);
   const visitor = { ...owner, id: owner.id + 1 };
   remote.person = visitor;
-  await login(403);
+  assert.equal((await login()).hubRole, "guest");
   remote.person = owner;
   const account = await login();
   const invitation = { ownerId: 41, githubId: visitor.id };

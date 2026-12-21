@@ -34,7 +34,7 @@ const KNOWN_ERROR_CODES = new Set<ErrorCode>([
   "INTERNAL"
 ]);
 
-const ERROR_CODE_LABELS: Record<ErrorCode, string> = {
+const ERROR_CODE_LABELS: Partial<Record<ErrorCode, string>> = {
   INVALID: "填写的信息格式不对，请检查后重试",
   UNAUTHENTICATED: "登录已失效，请重新登录",
   FORBIDDEN: "你暂时没有权限执行这个操作",
