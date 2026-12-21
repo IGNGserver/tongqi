@@ -13,7 +13,6 @@ import {
   Input,
   MessageBar,
   MessageBarBody,
-  Select,
   Subtitle2,
   Tab,
   TabList,
@@ -46,6 +45,7 @@ import {
   validateBinding,
   validateScope
 } from "@/lib/protocol";
+import { TqCombobox, TqDropdown, TqSegmentedControl } from "@/components/ui";
 import {
   canRecordMerge,
   CHECKS_META,
@@ -541,15 +541,17 @@ export function TaskInspector({
             <Body2>
               <strong>更新改动范围</strong>
             </Body2>
-            <Select
-              aria-label="选择更新计划改动还是实际改动"
-              data-testid="scope-source-select"
+            <TqSegmentedControl
+              ariaLabel="选择更新计划改动还是实际改动"
+              testId="scope-source-select"
+              size="small"
               value={scopeSource}
-              onChange={(e) => setScopeSource(e.target.value as "planned" | "actual")}
-            >
-              <option value="planned">计划改动</option>
-              <option value="actual">实际改动</option>
-            </Select>
+              onChange={setScopeSource}
+              options={[
+                { value: "planned", label: "计划改动" },
+                { value: "actual", label: "实际改动" }
+              ]}
+            />
           </div>
 
           {scopeErr ? (
@@ -560,26 +562,26 @@ export function TaskInspector({
 
           <div className="tq-form-row">
             <Field label="仓库">
-              <Select value={newRepo} onChange={(e) => setNewRepo(e.target.value)} disabled={busy}>
-                {context.repos.length === 0 ? (
-                  <option value="">请先在项目设置接入仓库</option>
-                ) : (
-                  context.repos.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))
-                )}
-              </Select>
+              <TqCombobox
+                ariaLabel="仓库"
+                value={newRepo}
+                onChange={setNewRepo}
+                disabled={busy || context.repos.length === 0}
+                fullWidth
+                placeholder="请先在项目设置接入仓库"
+                searchPlaceholder="搜索仓库…"
+                options={context.repos.map((r) => ({ value: r, label: r }))}
+              />
             </Field>
             <Field label="类型">
-              <Select value={newKind} onChange={(e) => setNewKind(e.target.value as ScopeKind)} disabled={busy}>
-                {SCOPE_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {SCOPE_KIND_LABELS[k]}
-                  </option>
-                ))}
-              </Select>
+              <TqDropdown
+                ariaLabel="范围类型"
+                value={newKind}
+                onChange={(v) => setNewKind(v as ScopeKind)}
+                disabled={busy}
+                fullWidth
+                options={SCOPE_KINDS.map((k) => ({ value: k, label: SCOPE_KIND_LABELS[k] }))}
+              />
             </Field>
             <Field label="文件或模块位置">
               <Input
@@ -697,17 +699,17 @@ export function TaskInspector({
             <form onSubmit={handleSaveProgress} className="tq-stack-md">
               <div className="tq-form-row">
                 <Field label="当前进度" required>
-                  <Select
+                  <TqDropdown
+                    ariaLabel="当前进度"
                     value={progressVal}
-                    onChange={(e) => setProgressVal(e.target.value as EditableProgress)}
+                    onChange={(v) => setProgressVal(v as EditableProgress)}
                     disabled={busy}
-                  >
-                    {EDITABLE_PROGRESS_STATES.map((st) => (
-                      <option key={st} value={st}>
-                        {PROGRESS_META[st].label}
-                      </option>
-                    ))}
-                  </Select>
+                    fullWidth
+                    options={EDITABLE_PROGRESS_STATES.map((st) => ({
+                      value: st,
+                      label: PROGRESS_META[st].label
+                    }))}
+                  />
                 </Field>
                 <Field label="进展说明" required>
                   <Input
@@ -771,13 +773,15 @@ export function TaskInspector({
                 <div className="tq-stack-sm" style={{ paddingTop: 6 }}>
                   <div className="tq-form-row">
                     <Field label="仓库">
-                      <Select value={bRepo} onChange={(e) => setBRepo(e.target.value)} disabled={busy}>
-                        {context.repos.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </Select>
+                      <TqCombobox
+                        ariaLabel="仓库"
+                        value={bRepo}
+                        onChange={setBRepo}
+                        disabled={busy}
+                        fullWidth
+                        searchPlaceholder="搜索仓库…"
+                        options={context.repos.map((r) => ({ value: r, label: r }))}
+                      />
                     </Field>
                     <Field label="开发分支">
                       <Input value={bBranch} onChange={(_, d) => setBBranch(d.value)} placeholder="feature/nav" disabled={busy} />
@@ -900,21 +904,23 @@ export function TaskInspector({
                   <strong>交接给别人</strong>
                 </Body2>
                 <Field label="接手人（留空则释放任务，让其他人认领）">
-                  <Select
+                  <TqDropdown
+                    ariaLabel="接手人"
                     value={handoffTarget}
-                    onChange={(e) => setHandoffTarget(e.target.value)}
+                    onChange={setHandoffTarget}
                     disabled={busy}
-                  >
-                    <option value="">不指定，先释放任务</option>
-                    {otherOnlineSessions.map((s) => {
-                      const m = membersById.get(s.userId);
-                      return (
-                        <option key={s.sessionId} value={s.sessionId}>
-                          {m?.username ?? "成员"} · {s.device} / {s.harness}
-                        </option>
-                      );
-                    })}
-                  </Select>
+                    fullWidth
+                    options={[
+                      { value: "", label: "不指定，先释放任务" },
+                      ...otherOnlineSessions.map((s) => {
+                        const m = membersById.get(s.userId);
+                        return {
+                          value: s.sessionId,
+                          label: `${m?.username ?? "成员"} · ${s.device} / ${s.harness}`
+                        };
+                      })
+                    ]}
+                  />
                 </Field>
                 <Field label="交接说明" required>
                   <Textarea
