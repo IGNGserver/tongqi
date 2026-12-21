@@ -47,7 +47,7 @@ const button = (name) => page.getByRole("button", { name, exact: typeof name ===
 const nav = (testId) => page.getByTestId(testId).click();
 const fill = (placeholder, value) => page.getByPlaceholder(placeholder).fill(value);
 const visible = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
-const synced = () => page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor();
+const synced = () => page.getByTestId("sync-status-badge").filter({ hasText: /已同步|实时同步/ }).waitFor();
 // This stack has synthetic sessions but no App credentials. Setup stays
 // locked before the seeded session and after logout.
 async function expectLockedWizard(open) {
@@ -163,8 +163,10 @@ try {
   assert.equal(overlap.conflicts[0].level, "warn");
   await visible("导航面板");
   await nav("nav-messages");
-  await page.getByTestId("message-kind-select").selectOption("decision");
-  await page.getByTestId("message-task-select").selectOption({ label: "分页接口" });
+  await page.locator(".tq-composer-toggle").click();
+  await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).click();
+  await page.getByTestId("message-task-select").click();
+  await page.getByRole("listbox").getByRole("option", { name: "分页接口" }).first().click();
   await page.getByTestId("message-text-input").fill("游标为空时返回第一页");
   await page.getByTestId("send-message-btn").click();
   await visible("游标为空时返回第一页");
@@ -221,11 +223,11 @@ try {
     (id) => JSON.parse(sessionStorage.getItem("tongqi.web.panelSessions.v1"))[id].token,
     projectId,
   );
-  await page.getByLabel("切换当前项目").selectOption(other.projectId);
+  await page.getByTestId("sidebar-repo-zz/other").click();
   await page.getByTestId("admin-tab-members").click();
   await visible("zz/other");
   assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
-  await page.getByLabel("切换当前项目").selectOption(projectId);
+  await page.getByTestId("sidebar-repo-demo/atlas").click();
   await visible("demo/atlas");
   await expectLockedWizard(async () => {
     await page.getByTestId("user-menu-trigger").click();
