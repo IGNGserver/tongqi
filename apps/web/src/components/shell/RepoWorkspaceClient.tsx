@@ -15,6 +15,13 @@ import {
   Warning20Regular
 } from "@fluentui/react-icons";
 import { callV1, formatErrorForUser, IdempotentRequestTracker, TongqiApiError } from "@/lib/api";
+import {
+  ACCESS_MODE_META,
+  ACCESS_REASON_META,
+  accessModePillClass,
+  HUB_ROLE_META,
+  hubRolePillClass
+} from "@/lib/access";
 import { isSessionOnlineAt, ROLE_META } from "@/lib/presence";
 import type {
   Binding,
@@ -73,7 +80,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   const router = useRouter();
   const searchParams = useSearchParams();
   const { auth, onAuthExpired } = useAuthSession();
-  const { repos, loading: loadingRepos, findRepoByFullName, refreshRepos } = useAuthorizedRepos();
+  const {repos, loading: loadingRepos, findRepoByFullName, refreshRepos, session} = useAuthorizedRepos();
 
   const targetRepo = findRepoByFullName(owner, repoName);
   const selectedProjectId = targetRepo?.projectId ?? null;
@@ -697,7 +704,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
 
   return (
     <AppFrame leftSidebar={<RepoSidebar activeFullName={fullName} />} topbarExtra={syncBadge}>
-      <div className="tq-workspace-page">
+      <div className="tq-workspace-page" data-testid="panel-home">
         {/* Compact Repo Header */}
         <header className="tq-repo-header">
           <div className="tq-repo-header-top">
@@ -706,6 +713,21 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
               {context?.project.role ? (
                 <span className="tq-pill tq-pill-neutral">
                   {ROLE_META[context.project.role].label}
+                </span>
+              ) : null}
+              {targetRepo?.hubAccess?.reason ? (
+                <span className="tq-pill tq-pill-info" data-testid="repo-access-reason-badge">
+                  {ACCESS_REASON_META[targetRepo.hubAccess.reason].label}
+                </span>
+              ) : null}
+              {session?.user.hubRole ? (
+                <span className={hubRolePillClass(session.user.hubRole)} data-testid="hub-role-badge">
+                  {HUB_ROLE_META[session.user.hubRole].label}
+                </span>
+              ) : null}
+              {session?.hubAccessMode ? (
+                <span className={accessModePillClass(session.hubAccessMode)} data-testid="hub-mode-badge">
+                  {ACCESS_MODE_META[session.hubAccessMode].label}
                 </span>
               ) : null}
               {targetRepo?.stale ? (
