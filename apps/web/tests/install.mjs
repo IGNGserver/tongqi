@@ -647,8 +647,6 @@ try {
   await page.getByTestId("toggle-bind-stepper-btn").waitFor();
   await page.getByTestId("toggle-bind-stepper-btn").click();
   await page.getByTestId("bind-repo-stepper").waitFor();
-  await page.getByTestId("onboarding-step-1-next").click();
-  await page.getByTestId("onboarding-step-2-prev").waitFor();
   await page.getByTestId("bind-repo-name-input").fill("fixture-org/demo-repo");
   await page.getByTestId("bind-install-id-input").fill("9901");
   await page.getByTestId("bind-repo-id-input").fill("7001");
@@ -803,8 +801,6 @@ try {
   await page.getByTestId("toggle-bind-stepper-btn").waitFor();
   await page.getByTestId("toggle-bind-stepper-btn").click();
   await page.getByTestId("bind-repo-stepper").waitFor();
-  await page.getByTestId("onboarding-step-1-next").click();
-  await page.getByTestId("onboarding-step-2-prev").waitFor();
   await page.getByTestId("bind-repo-name-input").fill("fixture-org/second-repo");
   await page.getByTestId("bind-install-id-input").fill("9902");
   await page.getByTestId("bind-repo-id-input").fill("7002");
