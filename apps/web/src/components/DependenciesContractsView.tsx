@@ -12,7 +12,6 @@ import {
   Input,
   MessageBar,
   MessageBarBody,
-  Select,
   Subtitle2,
   Textarea
 } from "@fluentui/react-components";
@@ -34,6 +33,7 @@ import {
   PROGRESS_META,
   progressPillClass
 } from "@/lib/presence";
+import { TqCombobox } from "@/components/ui";
 
 interface DependenciesContractsViewProps {
   context: Context;
@@ -332,17 +332,18 @@ export function DependenciesContractsView({
               ) : null}
               <div className="tq-form-row">
                 <Field label="所属任务" required>
-                  <Select
+                  <TqCombobox
+                    ariaLabel="所属任务"
                     value={effectiveTaskId}
-                    onChange={(e) => setSelectedTaskId(e.target.value)}
+                    onChange={setSelectedTaskId}
                     disabled={busy}
-                  >
-                    {myHeldTasks.map((t) => (
-                      <option key={t.taskId} value={t.taskId}>
-                        {t.title}
-                      </option>
-                    ))}
-                  </Select>
+                    fullWidth
+                    searchPlaceholder="搜索任务…"
+                    options={myHeldTasks.map((t) => ({
+                      value: t.taskId,
+                      label: t.title
+                    }))}
+                  />
                 </Field>
                 <Field label="约定名称" required>
                   <Input
