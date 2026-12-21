@@ -12,13 +12,16 @@ import {
   Key20Regular,
   Open20Regular
 } from "@fluentui/react-icons";
+import { completeAccessModeOnboarding, type AccessMode } from "@/lib/access";
+import { formatErrorForUser, generateUuid } from "@/lib/api";
 import { githubCallback, setupRequest, type SetupSession, type SetupStatus } from "@/lib/setup";
 import type { StoredUserAuth } from "@/lib/storage";
+import { AccessModePicker } from "./AccessModePicker";
 import { AuthView } from "./AuthView";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
-const steps = ["验证口令", "连接 GitHub", "绑定管理员", "完成"];
-const titles = ["欢迎使用同契", "注册 GitHub 应用", "确认管理员账号", "安装完成"];
+const steps = ["验证口令", "连接 GitHub", "绑定管理员", "选择访问模式"];
+const titles = ["欢迎使用同契", "注册 GitHub 应用", "确认管理员账号", "选择站点访问模式"];
 
 function lockedMessage(reason: SetupStatus["reason"]) {
   switch (reason) {
@@ -40,7 +43,11 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
   const [status, setStatus] = useState<SetupStatus>();
   const [attempt, setAttempt] = useState(0);
   const [session, setSession] = useState<SetupSession | null>(null);
-  const [account, setAccount] = useState<StoredUserAuth>();
+  const [account, setAccount] = useState<
+    StoredUserAuth & { onboardingRequired: boolean; hubAccessMode?: AccessMode }
+  >();
+  const [selectedMode, setSelectedMode] = useState<AccessMode>("public");
+  const [onboardingRequestId, setOnboardingRequestId] = useState<string>("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [waitingUntil, setWaitingUntil] = useState("");
@@ -160,8 +167,17 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
         }
         setWaitingUntil("");
         if (app) {
-          const { token, userId, username } = await setupRequest("finish", { binding, ...callback }, signal);
-          setAccount({ token, userId, username });
+          const result = await setupRequest("finish", { binding, ...callback }, signal);
+          const { token, userId, username, hubAccessMode, onboardingRequired } = result;
+          setSelectedMode(hubAccessMode ?? "public");
+          setOnboardingRequestId(generateUuid());
+          setAccount({
+            token,
+            userId,
+            username,
+            hubAccessMode,
+            onboardingRequired: onboardingRequired ?? false
+          });
           setSession(null);
         } else {
           const result = await setupRequest("convert", { binding, ...callback }, signal);
@@ -178,6 +194,28 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
       await setupRequest("cancel", { binding }, signal);
       recheck();
     });
+  }
+
+  function finishOnboarding() {
+    if (!account) return;
+    if (!account.onboardingRequired) {
+      onAuthenticated({ token: account.token, userId: account.userId, username: account.username });
+      return;
+    }
+    const reqId = onboardingRequestId || generateUuid();
+    if (!onboardingRequestId) setOnboardingRequestId(reqId);
+    void (async () => {
+      setBusy(true);
+      setError("");
+      try {
+        await completeAccessModeOnboarding(selectedMode, reqId, { token: account.token });
+        onAuthenticated({ token: account.token, userId: account.userId, username: account.username });
+      } catch (err) {
+        setError(formatErrorForUser(err, [account.token]));
+      } finally {
+        setBusy(false);
+      }
+    })();
   }
 
   function reset({ binding }: SetupSession) {
@@ -299,21 +337,43 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
           ) : account ? (
             <>
               <p className="tq-text-main">
-                <strong>@{account.username}</strong> 已通过 GitHub 验证并成为本站管理员。
+                <strong>@{account.username}</strong> 已通过 GitHub 验证并成为本站<strong>站长</strong>。
               </p>
-              <p className="setup-note tq-secondary">
-                接下来，按引导在 GitHub 安装应用、添加自己和目标仓库，就能进入看板。
-              </p>
+              {account.onboardingRequired ? (
+                <>
+                  <p className="tq-secondary" style={{ fontSize: 13.5 }}>
+                    请为本站选择初始访问模式。切换模式不会覆盖已有成员角色或仓库黑白名单，日后可在「站点管理」中随时调整。
+                  </p>
+                  <AccessModePicker
+                    value={selectedMode}
+                    onChange={(nextMode) => {
+                      setSelectedMode(nextMode);
+                      setOnboardingRequestId(generateUuid());
+                    }}
+                    disabled={busy}
+                    label="初始站点访问模式"
+                  />
+                </>
+              ) : (
+                <p className="setup-note tq-secondary">
+                  接下来进入工作台，即可在「我的仓库」绑定项目或管理成员权限。
+                </p>
+              )}
               <div className="setup-actions">
                 <Button
                   appearance="primary"
                   size="large"
                   data-testid="setup-enter-btn"
+                  disabled={busy}
                   icon={<ArrowRight20Regular />}
                   iconPosition="after"
-                  onClick={() => onAuthenticated(account)}
+                  onClick={finishOnboarding}
                 >
-                  开始接入项目
+                  {busy
+                    ? "正在保存…"
+                    : account.onboardingRequired
+                      ? "保存访问模式并进入工作台"
+                      : "进入工作台"}
                 </Button>
               </div>
             </>
@@ -390,7 +450,7 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                     请在 GitHub 使用将担任管理员的个人账号确认创建应用，权限与回调地址已自动填好。
                   </p>
                   <p className="setup-note tq-secondary">
-                    请选择个人账号注册，创建后同样可以安装到组织仓库。本站仍按允许名单控制访问。
+                    请选择个人账号注册，创建后同样可以安装到组织仓库。完成后可按需选择公开模式、审批模式或纯私有。
                   </p>
                 </>
               )}

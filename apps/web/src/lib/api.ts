@@ -31,7 +31,39 @@ const KNOWN_ERROR_CODES = new Set<ErrorCode>([
   "EXCLUSIVE_BUSY",
   "NOT_OWNER",
   "STALE_SESSION",
-  "INTERNAL"
+  "INTERNAL",
+  "ACCOUNT_DISABLED",
+  "INVALID_MODE",
+  "OWNER_REQUIRED",
+  "ONBOARDING_CLOSED",
+  "INVALID_CURSOR",
+  "REPO_ACCESS_DENIED",
+  "REPO_NOT_FOUND",
+  "TOKEN_NOT_FOUND",
+  "MODE_REPO_ADD_FORBIDDEN",
+  "GITHUB_OWNER_REQUIRED",
+  "REPO_ALREADY_BOUND",
+  "REPO_POLICY_FORBIDDEN",
+  "INVALID_GITHUB_ID",
+  "ENTRY_EXISTS",
+  "ENTRY_NOT_FOUND",
+  "SITE_ADMIN_REQUIRED",
+  "OWNER_DEMOTION_FORBIDDEN",
+  "OWNER_DISABLE_FORBIDDEN",
+  "OWNER_DELETE_FORBIDDEN",
+  "MIGRATION_NOT_READY",
+  "GITHUB_UNAVAILABLE",
+  "OAUTH_STATE_INVALID",
+  "OAUTH_EXPIRED",
+  "OAUTH_DIRECTORY_CHANGED",
+  "MCP_TOKEN_REVOKED",
+  "MCP_TOKEN_EXPIRED",
+  "MCP_ACCOUNT_DISABLED",
+  "MCP_REPO_UNAVAILABLE",
+  "MCP_REPO_ACCESS_REVOKED",
+  "MCP_REPO_BLACKLISTED",
+  "MCP_ROLE_TOO_LOW",
+  "MCP_SESSION_REQUIRED"
 ]);
 
 const ERROR_CODE_LABELS: Partial<Record<ErrorCode, string>> = {
@@ -45,7 +77,39 @@ const ERROR_CODE_LABELS: Partial<Record<ErrorCode, string>> = {
   EXCLUSIVE_BUSY: "这一处正在被其他人独占修改，暂时不能保存",
   NOT_OWNER: "只有当前负责人可以修改这个任务",
   STALE_SESSION: "你的连接已离线，请先点击“恢复连接”确认任务状态",
-  INTERNAL: "服务暂时出错，请稍后再试"
+  INTERNAL: "服务暂时出错，请稍后再试",
+  ACCOUNT_DISABLED: "当前账号已被站点管理员停用，请联系站长或管理员恢复",
+  INVALID_MODE: "无效的站点访问模式，请重新选择",
+  OWNER_REQUIRED: "此操作仅限站长执行",
+  ONBOARDING_CLOSED: "首次访问模式引导已完成，如需调整请前往“站点管理”",
+  INVALID_CURSOR: "分页游标已失效，请刷新列表重试",
+  REPO_ACCESS_DENIED: "你暂时无权访问此仓库",
+  REPO_NOT_FOUND: "未找到该仓库，或仓库已被解绑",
+  TOKEN_NOT_FOUND: "未找到该 MCP 令牌，可能已被吊销或不存在",
+  MODE_REPO_ADD_FORBIDDEN: "当前访问模式或角色不允许添加新仓库",
+  GITHUB_OWNER_REQUIRED: "只有该仓库在 GitHub 上的所有者或管理员才能绑定此仓库",
+  REPO_ALREADY_BOUND: "该仓库已经绑定到本站",
+  REPO_POLICY_FORBIDDEN: "你无权修改该仓库的访问规则",
+  INVALID_GITHUB_ID: "GitHub 数字 ID 格式不正确，请输入正整数",
+  ENTRY_EXISTS: "该 GitHub ID 已在当前名单中",
+  ENTRY_NOT_FOUND: "名单中未找到该 GitHub ID，请刷新后重试",
+  SITE_ADMIN_REQUIRED: "此操作仅限中枢管理员或站长执行",
+  OWNER_DEMOTION_FORBIDDEN: "站长是唯一角色，不能降级或移除",
+  OWNER_DISABLE_FORBIDDEN: "不能停用站长账号，请先转让站长身份",
+  OWNER_DELETE_FORBIDDEN: "不能删除站长账号，请先转让站长身份",
+  MIGRATION_NOT_READY: "当前迁移条件尚未满足，请先完成对账检查",
+  GITHUB_UNAVAILABLE: "暂时无法连接 GitHub，请稍后重试",
+  OAUTH_STATE_INVALID: "授权校验信息无效，请重新发起登录",
+  OAUTH_EXPIRED: "本次 GitHub 授权已超时，请重新登录",
+  OAUTH_DIRECTORY_CHANGED: "授权期间站点配置已更新，请重新登录",
+  MCP_TOKEN_REVOKED: "该 MCP 令牌已被吊销，请重新签发或轮换",
+  MCP_TOKEN_EXPIRED: "该 MCP 令牌已过期，请重新签发",
+  MCP_ACCOUNT_DISABLED: "账号已被停用，MCP 访问已立即终止",
+  MCP_REPO_UNAVAILABLE: "仓库已解绑或暂停，MCP 无法访问",
+  MCP_REPO_ACCESS_REVOKED: "你对该仓库的访问权限已撤回，MCP 调用已拦截",
+  MCP_REPO_BLACKLISTED: "该账号位于仓库黑名单中，MCP 访问已被拦截",
+  MCP_ROLE_TOO_LOW: "当前中枢角色低于仓库要求的最低角色层级",
+  MCP_SESSION_REQUIRED: "仓库级令牌需要先在“在线设备”中开启该仓库的有效协作会话"
 };
 
 export function describeErrorCode(code: ErrorCode, serverMessage?: string): string {
@@ -137,6 +201,95 @@ export async function callV1<K extends Operation>(
   }
 
   return parsed as Response<K>;
+}
+
+export interface RestCallArgs {
+  method: "GET" | "POST" | "PATCH" | "DELETE";
+  path: string;
+  query?: Record<string, string | number | boolean | undefined>;
+  body?: unknown;
+  options?: CallOptions;
+}
+
+/**
+ * Calls the Step 2 REST endpoints under `/v1/...`.
+ * Backend contract rule: query params are only accepted on GET; all mutating
+ * methods (including DELETE) must send Content-Type: application/json and a
+ * JSON body (defaulting to `{}`).
+ */
+export async function callRest<T>({
+  method,
+  path,
+  query,
+  body,
+  options = {}
+}: RestCallArgs): Promise<T> {
+  const baseUrl = (options.baseUrl ?? "").replace(/\/$/, "");
+  let url = `${baseUrl}${path}`;
+  if (method === "GET" && query) {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== "") params.set(k, String(v));
+    }
+    const qs = params.toString();
+    if (qs) url += `?${qs}`;
+  }
+  assertUrlHasNoSecrets(url);
+
+  const headers: Record<string, string> = {
+    Accept: "application/json"
+  };
+  if (method !== "GET") {
+    headers["Content-Type"] = "application/json";
+  }
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const fetchFn = options.fetchImpl ?? fetch;
+  let response: globalThis.Response;
+  try {
+    response = await fetchFn(url, {
+      method,
+      headers,
+      ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
+      signal: options.signal,
+      cache: "no-store"
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") throw err;
+    throw new Error(redactSensitive(err instanceof Error ? err.message : "无法连接到服务，请检查网络"));
+  }
+
+  const rawText = await response.text();
+  let parsed: unknown = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const maybeFailure = parsed as Partial<Failure> | null;
+    const rawCode = maybeFailure?.error?.code;
+    const code: ErrorCode =
+      rawCode && KNOWN_ERROR_CODES.has(rawCode)
+        ? rawCode
+        : statusToFallbackCode(response.status);
+    const msg =
+      typeof maybeFailure?.error?.message === "string"
+        ? maybeFailure.error.message
+        : `HTTP ${response.status}`;
+    throw new TongqiApiError(code, response.status, msg);
+  }
+
+  if (parsed === null || typeof parsed !== "object") {
+    throw new TongqiApiError("INTERNAL", response.status, "服务返回了无法识别的响应");
+  }
+
+  return parsed as T;
 }
 
 export interface HealthStatus {

@@ -30,6 +30,10 @@ import {
 } from "@/lib/presence";
 
 export type NavSection =
+  | "home"
+  | "usage"
+  | "my-repos"
+  | "site-admin"
   | "overview"
   | "tasks"
   | "conflicts"

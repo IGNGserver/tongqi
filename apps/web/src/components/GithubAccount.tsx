@@ -700,14 +700,6 @@ export function GithubAccount({
         ) : null}
       </div>
 
-      {state?.admin ? (
-        <HubAdmissions
-          token={token}
-          reload={reload}
-          myGithubId={state.githubId}
-        />
-      ) : null}
-
       {callouts}
 
       <div className="tq-row">

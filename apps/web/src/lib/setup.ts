@@ -1,3 +1,4 @@
+import type { AccessMode, HubRole } from "./access";
 import type { StoredUserAuth } from "./storage";
 
 export type SetupStatus = {
@@ -17,7 +18,12 @@ type SetupResults = {
   manifest: { state: string; validForMs: number; manifest: { redirect_url: string } };
   convert: { app: NonNullable<SetupSession["app"]> };
   authorize: { state: string; validForMs: number; authorizeUrl: string };
-  finish: StoredUserAuth;
+  finish: StoredUserAuth & {
+    githubId?: number;
+    hubRole?: HubRole;
+    hubAccessMode?: AccessMode;
+    onboardingRequired?: boolean;
+  };
   stop: { ok: true };
   cancel: { ok: true };
   reset: { ok: true };

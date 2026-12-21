@@ -4,6 +4,21 @@ import crypto from "node:crypto";
 import WebSocket from "ws";
 import { createMockHub } from "../mock/server.mjs";
 import { callV1, checkHealth, TongqiApiError } from "../src/lib/api.ts";
+import {
+  addRepoAllowlistEntry,
+  createMcpToken,
+  getSession,
+  listAuthorizedRepos,
+  listRepoAllowlist,
+  removeRepoAllowlistEntry,
+  revokeMcpToken,
+  rotateMcpToken,
+  setSiteAccessMode,
+  transferSiteOwnership,
+  updateRepoPolicy,
+  updateSiteUserRole,
+  updateSiteUserStatus
+} from "../src/lib/access.ts";
 
 async function startTestHub(opts = {}) {
   const hub = createMockHub(opts);
@@ -408,6 +423,110 @@ test("full v1 HTTP + WS lifecycle through contract-validated mock Hub", async ()
     );
 
     ws.close();
+  } finally {
+    await close();
+  }
+});
+
+test("Step 2 REST access model endpoints: session, empty state, precedence, MCP tokens, owner guards", async () => {
+  const { hub, baseUrl, close } = await startTestHub({ seedFixture: false });
+  try {
+    const owner = hub._testing.issueUserToken("site_owner", "owner");
+    const admin = hub._testing.issueUserToken("site_admin", "hub_admin");
+    const regular = hub._testing.issueUserToken("site_user", "user");
+    const guest = hub._testing.issueUserToken("site_guest", "guest");
+
+    // 1. Session & zero-repo empty state (200, never forbidden)
+    const guestSession = await getSession({ baseUrl, token: guest.token });
+    assert.equal(guestSession.user.hubRole, "guest");
+    assert.equal(guestSession.hubAccessMode, "approval");
+    assert.equal(guestSession.capabilities.canAddRepo, false);
+    assert.equal(guestSession.capabilities.canManageSite, false);
+
+    const empty = await listAuthorizedRepos({}, { baseUrl, token: guest.token });
+    assert.equal(empty.repos.length, 0);
+    assert.equal(empty.emptyState.show, true);
+    assert.equal(empty.emptyState.code, "NO_AUTHORIZED_REPOS");
+
+    // 2. Create project & verify repo access precedence: blacklist > whitelist > min_role
+    const proj = await callV1("create_project", { name: "acl-demo" }, { baseUrl, token: regular.token });
+    await callV1(
+      "add_repo",
+      { projectId: proj.projectId, requestId: crypto.randomUUID(), repo: "org/acl-demo" },
+      { baseUrl, token: regular.token }
+    );
+
+    // Default min_role is whitelist_only -> guest denied
+    assert.equal((await listAuthorizedRepos({}, { baseUrl, token: guest.token })).repos.length, 0);
+
+    // Add guest to whitelist -> allowed even under whitelist_only
+    await addRepoAllowlistEntry(
+      proj.projectId,
+      { listKind: "whitelist", githubId: guest.githubId, requestId: crypto.randomUUID() },
+      { baseUrl, token: regular.token }
+    );
+    const afterWl = await listAuthorizedRepos({}, { baseUrl, token: guest.token });
+    assert.equal(afterWl.repos.length, 1);
+    assert.equal(afterWl.repos[0].hubAccess.reason, "REPO_WHITELISTED");
+
+    // Add guest to blacklist too -> blacklist beats whitelist!
+    await addRepoAllowlistEntry(
+      proj.projectId,
+      { listKind: "blacklist", githubId: guest.githubId, requestId: crypto.randomUUID() },
+      { baseUrl, token: regular.token }
+    );
+    assert.equal((await listAuthorizedRepos({}, { baseUrl, token: guest.token })).repos.length, 0);
+
+    // Remove blacklist, raise/lower minRole to guest
+    await removeRepoAllowlistEntry(
+      proj.projectId,
+      "blacklist",
+      guest.githubId,
+      crypto.randomUUID(),
+      { baseUrl, token: regular.token }
+    );
+    await removeRepoAllowlistEntry(
+      proj.projectId,
+      "whitelist",
+      guest.githubId,
+      crypto.randomUUID(),
+      { baseUrl, token: regular.token }
+    );
+    await updateRepoPolicy(proj.projectId, "guest", crypto.randomUUID(), { baseUrl, token: regular.token });
+    const afterMinRole = await listAuthorizedRepos({}, { baseUrl, token: guest.token });
+    assert.equal(afterMinRole.repos.length, 1);
+    assert.equal(afterMinRole.repos[0].hubAccess.reason, "MIN_ROLE_MET");
+    const entries = await listRepoAllowlist(proj.projectId, { listKind: "whitelist" }, { baseUrl, token: regular.token });
+    assert.equal(entries.entries.length, 0);
+
+    // 3. MCP tokens: create (one-time plaintext), rotate, revoke
+    const minted = await createMcpToken(
+      { scope: "user", label: "laptop", requestId: crypto.randomUUID() },
+      { baseUrl, token: regular.token }
+    );
+    assert.ok(minted.token && minted.token.length >= 32);
+    const rotated = await rotateMcpToken(minted.tokenId, crypto.randomUUID(), { baseUrl, token: regular.token });
+    assert.ok(rotated.token && rotated.tokenId !== minted.tokenId);
+    const revoked = await revokeMcpToken(rotated.tokenId, crypto.randomUUID(), { baseUrl, token: regular.token });
+    assert.equal(revoked.ok, true);
+
+    // 4. Site admin & owner invariants
+    const modeUpdated = await setSiteAccessMode("private", crypto.randomUUID(), { baseUrl, token: admin.token });
+    assert.equal(modeUpdated.mode, "private");
+
+    await assert.rejects(
+      () => updateSiteUserRole(owner.userId, "guest", crypto.randomUUID(), { baseUrl, token: admin.token }),
+      (err: unknown) => err instanceof TongqiApiError && err.code === "OWNER_DEMOTION_FORBIDDEN"
+    );
+    await assert.rejects(
+      () => updateSiteUserStatus(owner.userId, false, crypto.randomUUID(), { baseUrl, token: admin.token }),
+      (err: unknown) => err instanceof TongqiApiError && err.code === "OWNER_DISABLE_FORBIDDEN"
+    );
+
+    const transferred = await transferSiteOwnership(admin.userId, crypto.randomUUID(), { baseUrl, token: owner.token });
+    assert.equal(transferred.ownerUserId, admin.userId);
+    assert.equal((await getSession({ baseUrl, token: owner.token })).user.hubRole, "hub_admin");
+    assert.equal((await getSession({ baseUrl, token: admin.token })).user.hubRole, "owner");
   } finally {
     await close();
   }

@@ -14,20 +14,36 @@ import {
   BranchFork20Regular,
   Chat20Regular,
   ChevronDown16Regular,
+  Folder20Regular,
   Grid20Regular,
+  Home20Regular,
   Key20Regular,
   Laptop20Regular,
   PlugConnected20Regular,
   Search16Regular,
   Settings20Regular,
+  ShieldCheckmark20Regular,
   SignOut20Regular,
   TaskListSquareLtr20Regular,
   Warning20Regular
 } from "@fluentui/react-icons";
 import {
+  ACCESS_MODE_META,
+  completeAccessModeOnboarding,
+  getSession,
+  HUB_ROLE_META,
+  listAuthorizedRepos,
+  listMyRepos,
+  type AccessMode,
+  type AuthorizedRepo,
+  type RestResponse,
+  type SessionInfo
+} from "@/lib/access";
+import {
   callV1,
   checkHealth,
   formatErrorForUser,
+  generateUuid,
   IdempotentRequestTracker,
   TongqiApiError,
   type HealthStatus
@@ -62,13 +78,17 @@ import {
 import { ProjectsLoadingSkeleton, WorkspaceSnapshotSkeleton } from "./BentoSkeleton";
 import { CommandPalette } from "./CommandPalette";
 import { ThemeSwitcher } from "./ThemeSwitcher";
+import { AccessModePicker } from "./AccessModePicker";
+import { HomePanel } from "./HomePanel";
+import { UsageSettingsPanel } from "./UsageSettingsPanel";
+import { MyReposPanel } from "./MyReposPanel";
+import { SiteAdminPanel } from "./SiteAdminPanel";
 import { OverviewPanel, type NavSection } from "./OverviewPanel";
 import { TasksBoard } from "./TasksBoard";
 import { ConflictsView } from "./ConflictsView";
 import { DependenciesContractsView } from "./DependenciesContractsView";
 import { SessionsPanel } from "./SessionsPanel";
 import { MessagesView } from "./MessagesView";
-import { GithubAccount } from "./GithubAccount";
 import { ProjectAdminView, type OneTimeIssuedAgent } from "./ProjectAdminView";
 
 interface WorkspaceShellProps {
@@ -86,7 +106,11 @@ const INITIAL_SYNC: SyncStatus = {
 };
 
 const NAV_LABELS: Record<NavSection, string> = {
-  overview: "总览",
+  home: "首页",
+  usage: "使用设置",
+  "my-repos": "我的仓库",
+  "site-admin": "站点管理",
+  overview: "项目总览",
   tasks: "任务",
   conflicts: "改动冲突",
   dependencies: "依赖与约定",
@@ -96,6 +120,21 @@ const NAV_LABELS: Record<NavSection, string> = {
 };
 
 export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShellProps) {
+  const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
+  const [accountDisabled, setAccountDisabled] = useState(false);
+  const [onboardingMode, setOnboardingMode] = useState<AccessMode>("public");
+  const [onboardingBusy, setOnboardingBusy] = useState(false);
+  const [onboardingError, setOnboardingError] = useState<string | null>(null);
+  const [openBindRepoFlag, setOpenBindRepoFlag] = useState(false);
+
+  const [hubRepos, setHubRepos] = useState<AuthorizedRepo[]>([]);
+  const [hubReposEmptyState, setHubReposEmptyState] = useState<RestResponse<"repos">["emptyState"] | null>(null);
+  const [hubReposNextCursor, setHubReposNextCursor] = useState<string | null>(null);
+  const [hubReposSearch, setHubReposSearch] = useState("");
+  const [loadingHubRepos, setLoadingHubRepos] = useState(true);
+  const [hubReposError, setHubReposError] = useState<string | null>(null);
+  const [hasManagedRepos, setHasManagedRepos] = useState(false);
+
   const [projects, setProjects] = useState<Project[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -105,7 +144,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   const [panelSessions, setPanelSessions] = useState<Record<string, StoredPanelSession>>(() =>
     loadAllPanelSessions()
   );
-  const [nav, setNav] = useState<NavSection>("overview");
+  const [nav, setNav] = useState<NavSection>("home");
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(INITIAL_SYNC);
@@ -213,6 +252,10 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   const handleApiError = useCallback(
     (err: unknown, contextHint?: string) => {
       if (err instanceof TongqiApiError) {
+        if (err.code === "ACCOUNT_DISABLED") {
+          setAccountDisabled(true);
+          return;
+        }
         if (err.code === "UNAUTHENTICATED") {
           if (contextHint === "session" && activeProjectIdRef.current) {
             clearPanelSession(activeProjectIdRef.current);
@@ -234,6 +277,75 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     },
     [auth.token, currentPanelSession?.token, onAuthExpired]
   );
+
+  const loadHubSession = useCallback(async () => {
+    try {
+      const info = await getSession({ token: auth.token });
+      setAccountDisabled(false);
+      setSessionInfo(info);
+      setOnboardingMode(info.hubAccessMode);
+      if (info.user.hubRole === "guest") {
+        // Guests may still own/admin a repo overlay; probe quietly to decide whether 我的仓库 shows.
+        listMyRepos({ limit: 1 }, { token: auth.token })
+          .then((res) => setHasManagedRepos(res.repos.length > 0))
+          .catch(() => setHasManagedRepos(false));
+      } else {
+        setHasManagedRepos(true);
+      }
+    } catch (err) {
+      if (err instanceof TongqiApiError && err.code === "ACCOUNT_DISABLED") {
+        setAccountDisabled(true);
+        return;
+      }
+      if (err instanceof TongqiApiError && err.code === "UNAUTHENTICATED") {
+        onAuthExpired("登录已过期，请重新登录。");
+      }
+      // Keep dashboard accessible even if /v1/session is temporarily unavailable or unimplemented in older servers
+    }
+  }, [auth.token, onAuthExpired]);
+
+  const loadHubRepos = useCallback(
+    async (searchText = hubReposSearch, silent = false) => {
+      if (!silent) setLoadingHubRepos(true);
+      setHubReposError(null);
+      try {
+        const res = await listAuthorizedRepos(
+          { limit: 20, ...(searchText.trim() ? { search: searchText.trim() } : {}) },
+          { token: auth.token }
+        );
+        setHubRepos(res.repos);
+        setHubReposEmptyState(res.emptyState);
+        setHubReposNextCursor(res.nextCursor);
+      } catch (err) {
+        if (err instanceof TongqiApiError && err.code === "ACCOUNT_DISABLED") {
+          setAccountDisabled(true);
+          return;
+        }
+        if (err instanceof TongqiApiError && err.code === "UNAUTHENTICATED") {
+          onAuthExpired("登录已过期，请重新登录。");
+          return;
+        }
+        setHubReposError(formatErrorForUser(err, [auth.token]));
+      } finally {
+        if (!silent) setLoadingHubRepos(false);
+      }
+    },
+    [auth.token, hubReposSearch, onAuthExpired]
+  );
+
+  const loadMoreHubRepos = useCallback(async () => {
+    if (!hubReposNextCursor) return;
+    const res = await listAuthorizedRepos(
+      {
+        limit: 20,
+        cursor: hubReposNextCursor,
+        ...(hubReposSearch.trim() ? { search: hubReposSearch.trim() } : {})
+      },
+      { token: auth.token }
+    );
+    setHubRepos((prev) => [...prev, ...res.repos]);
+    setHubReposNextCursor(res.nextCursor);
+  }, [auth.token, hubReposNextCursor, hubReposSearch]);
 
   const loadProjects = useCallback(
     async (preferProjectId?: string, silent = false) => {
@@ -259,11 +371,20 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     [auth.token, handleApiError]
   );
 
+  const refreshAllHubData = useCallback(async () => {
+    await Promise.all([loadHubSession(), loadHubRepos(hubReposSearch, true), loadProjects(undefined, true)]);
+  }, [loadHubSession, loadHubRepos, hubReposSearch, loadProjects]);
+
   useEffect(() => {
+    void loadHubSession();
     void loadProjects();
-    const timer=setInterval(()=>void loadProjects(undefined,true),60000);
-    return ()=>clearInterval(timer);
-  }, [loadProjects]);
+    const timer = setInterval(() => void loadProjects(undefined, true), 60000);
+    return () => clearInterval(timer);
+  }, [loadHubSession, loadProjects]);
+
+  useEffect(() => {
+    void loadHubRepos(hubReposSearch);
+  }, [loadHubRepos, hubReposSearch]);
 
   const fetchContext = useCallback(
     async (projectId: string, tokenToUse: string, silent = false) => {
@@ -839,7 +960,13 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                 ? "无访问权限"
                 : "未同步";
 
-  const showOnboardingOnly = !loadingProjects && projects.length === 0;
+  const needsAccessModeOnboarding = Boolean(
+    sessionInfo?.onboarding.required && sessionInfo.capabilities.canCompleteOnboarding
+  );
+  const canViewMyRepos = sessionInfo
+    ? sessionInfo.user.hubRole !== "guest" || hasManagedRepos
+    : false;
+  const canManageSite = Boolean(sessionInfo?.capabilities.canManageSite);
   const pendingReplyCount = context?.messages.filter((m) => m.needsReply).length ?? 0;
   const activeTaskCount = context ? context.tasks.filter((t) => t.progress !== "finished").length : 0;
   const waitingDepsCount = context
@@ -848,8 +975,25 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
   const onlineSessionCount = context
     ? context.sessions.filter((s) => isSessionOnlineAt(s, nowMs)).length
     : 0;
-  const activeNavLabel = showOnboardingOnly ? "接入第一个项目" : NAV_LABELS[nav];
+  const activeNavLabel = needsAccessModeOnboarding ? "选择访问模式" : NAV_LABELS[nav];
   const userInitial = (auth.username.trim()[0] ?? "U").toUpperCase();
+
+  const hubNavItems: Array<{
+    id: NavSection;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeTone?: string;
+  }> = [
+    { id: "home", label: "首页", icon: <Home20Regular /> },
+    { id: "usage", label: "使用设置", icon: <Key20Regular /> },
+    ...(canViewMyRepos
+      ? [{ id: "my-repos" as NavSection, label: "我的仓库", icon: <Folder20Regular /> }]
+      : []),
+    ...(canManageSite
+      ? [{ id: "site-admin" as NavSection, label: "站点管理", icon: <ShieldCheckmark20Regular /> }]
+      : [])
+  ];
 
   const workspaceNavItems: Array<{
     id: NavSection;
@@ -858,7 +1002,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
     badge?: string | number;
     badgeTone?: string;
   }> = [
-    { id: "overview", label: "总览", icon: <Board20Regular /> },
+    { id: "overview", label: "项目总览", icon: <Board20Regular /> },
     {
       id: "tasks",
       label: "任务",
@@ -891,14 +1035,55 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
       icon: <Chat20Regular />,
       badge: pendingReplyCount > 0 ? `待回 ${pendingReplyCount}` : undefined,
       badgeTone: "tq-pill-brand"
-    }
+    },
+    { id: "admin", label: "项目设置", icon: <Settings20Regular /> }
   ];
 
-  const adminNavItems: Array<{
-    id: NavSection;
-    label: string;
-    icon: React.ReactNode;
-  }> = [{ id: "admin", label: "项目设置", icon: <Settings20Regular /> }];
+  const isProjectView =
+    nav === "overview" ||
+    nav === "tasks" ||
+    nav === "conflicts" ||
+    nav === "dependencies" ||
+    nav === "sessions" ||
+    nav === "messages" ||
+    nav === "admin";
+
+  // Dedicated calm screen when the account has been disabled by a site admin
+  if (accountDisabled) {
+    return (
+      <main id="main-content" className="tq-auth-wrap">
+        <div className="tq-auth-card" data-testid="account-disabled-screen">
+          <div className="tq-row-between">
+            <span className="tq-pill tq-pill-danger">账号已停用</span>
+            <ThemeSwitcher compact />
+          </div>
+          <h1 style={{ margin: 0, fontSize: 22, color: "var(--tq-text)" }}>
+            当前账号暂时无法访问
+          </h1>
+          <p className="tq-secondary" style={{ margin: 0, fontSize: 14, lineHeight: 1.6 }}>
+            该 GitHub 账号已被站点管理员停用，所有会话与 MCP 令牌已失效。如需恢复请联系站长或中枢管理员。
+          </p>
+          <Button appearance="primary" onClick={onSignOut}>
+            退出登录
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
+  async function handleCompleteAccessModeOnboarding() {
+    setOnboardingBusy(true);
+    setOnboardingError(null);
+    try {
+      await completeAccessModeOnboarding(onboardingMode, generateUuid(), { token: auth.token });
+      await refreshAllHubData();
+      setBannerInfo(`已保存站点访问模式：${ACCESS_MODE_META[onboardingMode].label}`);
+    } catch (err) {
+      setOnboardingError(formatErrorForUser(err, [auth.token]));
+    } finally {
+      setOnboardingBusy(false);
+    }
+  }
 
   function renderNavButton(item: {
     id: NavSection;
@@ -974,7 +1159,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
         </div>
 
         <div className="tq-topbar-right">
-          {!showOnboardingOnly ? (
+          {!needsAccessModeOnboarding ? (
             <button
               type="button"
               className="tq-cmd-trigger"
@@ -994,7 +1179,7 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
             </button>
           ) : null}
 
-          {!showOnboardingOnly && selectedProjectId ? (
+          {!needsAccessModeOnboarding && selectedProjectId ? (
             <>
               <Tooltip
                 content={`${syncStatus.detail} · 快照 #${syncStatus.cursor}（点击刷新）`}
@@ -1083,9 +1268,11 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
                     {auth.username}
                   </span>
                   <span className="tq-muted" style={{ fontSize: 12 }}>
-                    {selectedProjectId && context
-                      ? `当前角色：${ROLE_META[context.project.role].label}`
-                      : "已登录同契"}
+                    {sessionInfo
+                      ? `${HUB_ROLE_META[sessionInfo.user.hubRole].label} · ${ACCESS_MODE_META[sessionInfo.hubAccessMode].label}`
+                      : selectedProjectId && context
+                        ? `当前角色：${ROLE_META[context.project.role].label}`
+                        : "已登录同契"}
                   </span>
                 </div>
 
@@ -1140,8 +1327,8 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
         </div>
       </header>
 
-      <div className={showOnboardingOnly ? "tq-body tq-body-onboarding" : "tq-body"}>
-        {!showOnboardingOnly ? (
+      <div className={needsAccessModeOnboarding ? "tq-body tq-body-onboarding" : "tq-body"}>
+        {!needsAccessModeOnboarding ? (
           <nav className="tq-nav" aria-label="看板导航">
             <div className="tq-nav-brand">
               <span className="tq-brand-mark" aria-hidden="true">
@@ -1149,19 +1336,21 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
               </span>
               <span className="tq-nav-brand-text">
                 <span className="tq-nav-brand-title">同契 · Tongqi</span>
-                <span className="tq-nav-brand-sub">AI 协作看板</span>
+                <span className="tq-nav-brand-sub">AI 协作中枢</span>
               </span>
             </div>
 
             <div className="tq-nav-group">
-              <span className="tq-nav-group-label">协作</span>
-              {workspaceNavItems.map(renderNavButton)}
+              <span className="tq-nav-group-label">站点</span>
+              {hubNavItems.map(renderNavButton)}
             </div>
 
-            <div className="tq-nav-group">
-              <span className="tq-nav-group-label">设置</span>
-              {adminNavItems.map(renderNavButton)}
-            </div>
+            {projects.length > 0 ? (
+              <div className="tq-nav-group">
+                <span className="tq-nav-group-label">当前项目</span>
+                {workspaceNavItems.map(renderNavButton)}
+              </div>
+            ) : null}
           </nav>
         ) : null}
 
@@ -1210,16 +1399,120 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
             ) : null}
           </div>
 
-          {loadingProjects ? (
+          {needsAccessModeOnboarding ? (
+            <div className="tq-onboarding-wrap">
+              <section className="tq-card tq-stack-lg" data-testid="access-mode-onboarding">
+                <div className="tq-stack-xs">
+                  <h2 style={{ margin: 0, fontSize: 22, color: "var(--tq-text)" }}>
+                    选择站点初始访问模式
+                  </h2>
+                  <p className="tq-secondary" style={{ margin: 0, fontSize: 14, lineHeight: 1.6 }}>
+                    这是全新站点首次启动。请作为站长选择默认访问模式；完成后即可进入工作台。
+                  </p>
+                </div>
+                {onboardingError ? (
+                  <div className="tq-callout tq-callout-danger" role="alert">
+                    {onboardingError}
+                  </div>
+                ) : null}
+                <AccessModePicker
+                  value={onboardingMode}
+                  onChange={setOnboardingMode}
+                  disabled={onboardingBusy}
+                />
+                <div className="tq-row" style={{ justifyContent: "flex-end" }}>
+                  <Button
+                    appearance="primary"
+                    size="large"
+                    data-testid="access-mode-onboarding-submit"
+                    disabled={onboardingBusy}
+                    onClick={() => void handleCompleteAccessModeOnboarding()}
+                  >
+                    {onboardingBusy ? "正在保存…" : "确认并进入工作台"}
+                  </Button>
+                </div>
+              </section>
+            </div>
+          ) : nav === "home" ? (
+            <HomePanel
+              token={auth.token}
+              session={sessionInfo}
+              repos={hubRepos}
+              emptyState={hubReposEmptyState}
+              nextCursor={hubReposNextCursor}
+              loadingRepos={loadingHubRepos}
+              reposError={hubReposError}
+              search={hubReposSearch}
+              onSearchChange={setHubReposSearch}
+              onRetryRepos={() => void refreshAllHubData()}
+              onLoadMoreRepos={loadMoreHubRepos}
+              selectedProjectId={selectedProjectId}
+              onSelectProject={(projectId) => {
+                setSelectedProjectId(projectId);
+                setSelectedTaskId(null);
+              }}
+              context={context}
+              events={events}
+              nowMs={nowMs}
+              onNavigate={setNav}
+              onOpenBindRepo={() => {
+                setOpenBindRepoFlag(true);
+                setNav("my-repos");
+              }}
+              onSelectTask={handleJumpToTask}
+              canViewMyRepos={canViewMyRepos}
+            />
+          ) : nav === "usage" ? (
+            <UsageSettingsPanel
+              token={auth.token}
+              onSelectProject={(projectId) => {
+                setSelectedProjectId(projectId);
+                setSelectedTaskId(null);
+              }}
+              onNavigate={setNav}
+            />
+          ) : nav === "my-repos" ? (
+            <MyReposPanel
+              token={auth.token}
+              session={sessionInfo}
+              defaultOpenBinder={openBindRepoFlag}
+              onReposChanged={refreshAllHubData}
+            />
+          ) : nav === "site-admin" ? (
+            <SiteAdminPanel
+              token={auth.token}
+              session={sessionInfo}
+              onSessionRefresh={refreshAllHubData}
+            />
+          ) : loadingProjects ? (
             <ProjectsLoadingSkeleton />
           ) : projects.length === 0 ? (
-            <GithubAccount
+            <HomePanel
               token={auth.token}
-              reload={() => loadProjects(undefined, true)}
-              hasProjects={false}
-              projectCount={0}
+              session={sessionInfo}
+              repos={hubRepos}
+              emptyState={hubReposEmptyState}
+              nextCursor={hubReposNextCursor}
+              loadingRepos={loadingHubRepos}
+              reposError={hubReposError}
+              search={hubReposSearch}
+              onSearchChange={setHubReposSearch}
+              onRetryRepos={() => void refreshAllHubData()}
+              onLoadMoreRepos={loadMoreHubRepos}
+              selectedProjectId={selectedProjectId}
+              onSelectProject={setSelectedProjectId}
+              context={null}
+              events={[]}
+              nowMs={nowMs}
+              onNavigate={setNav}
+              onOpenBindRepo={() => {
+                setOpenBindRepoFlag(true);
+                setNav("my-repos");
+              }}
+              onSelectTask={handleJumpToTask}
+              canViewMyRepos={canViewMyRepos}
             />
-          ) : loadingContext && !context ? (
+          ) : loadingContext && !context && isProjectView ? (
             <WorkspaceSnapshotSkeleton />
           ) : context ? (
             <>
@@ -1326,6 +1619,8 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
         selectedProjectId={selectedProjectId}
         context={context}
         authToken={auth.token}
+        canViewMyRepos={canViewMyRepos}
+        canManageSite={canManageSite}
         onSelectProject={(id) => {
           setSelectedProjectId(id);
           setSelectedTaskId(null);

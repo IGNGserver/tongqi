@@ -3,10 +3,65 @@ import fs from "node:fs";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
-import { fixtureFlowPath, protocol } from "./load-protocol.mjs";
+import { accessProtocol, fixtureFlowPath, protocol } from "./load-protocol.mjs";
 
 const { input, output, failure } = protocol;
+const { restInput, restOutput, routes: restRoutes } = accessProtocol;
 const SESSION_TTL_MS = 90_000;
+
+const ROLE_RANK = { guest: 0, user: 1, hub_admin: 2, owner: 3 };
+const isSiteAdmin = (r) => r === "hub_admin" || r === "owner";
+const canBindRepo = (r, m) => r === "owner" || (r !== "guest" && m !== "private");
+
+const restPatterns = Object.keys(restRoutes).map((op) => ({
+  op,
+  pattern: new RegExp("^" + restRoutes[op].replace(/:(\w+)/g, "(?<$1>[^/]+)") + "$")
+}));
+
+const ERROR_STATUS = {
+  INVALID: 400,
+  UNAUTHENTICATED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  INTERNAL: 500,
+  ACCOUNT_DISABLED: 403,
+  INVALID_MODE: 400,
+  OWNER_REQUIRED: 403,
+  ONBOARDING_CLOSED: 403,
+  INVALID_CURSOR: 400,
+  REPO_ACCESS_DENIED: 403,
+  REPO_NOT_FOUND: 404,
+  TOKEN_NOT_FOUND: 404,
+  MODE_REPO_ADD_FORBIDDEN: 403,
+  GITHUB_OWNER_REQUIRED: 403,
+  REPO_POLICY_FORBIDDEN: 403,
+  INVALID_GITHUB_ID: 400,
+  ENTRY_NOT_FOUND: 404,
+  SITE_ADMIN_REQUIRED: 403,
+  OWNER_DEMOTION_FORBIDDEN: 400,
+  OWNER_DISABLE_FORBIDDEN: 400,
+  OWNER_DELETE_FORBIDDEN: 400,
+  MIGRATION_NOT_READY: 409,
+  MCP_SESSION_REQUIRED: 403
+};
+
+function paginate(items, query) {
+  const limit = Number(query?.limit ?? 50);
+  const encode = (n) => Buffer.from("page/" + n).toString("base64url");
+  let offset = 0;
+  if (query?.cursor !== undefined) {
+    const raw = Buffer.from(String(query.cursor), "base64url").toString();
+    offset = Number(raw.slice(5));
+    if (!Number.isSafeInteger(offset) || offset <= 0 || encode(offset) !== query.cursor) {
+      throw new HubError(400, "INVALID_CURSOR", "Invalid pagination cursor");
+    }
+  }
+  const end = offset + limit;
+  return {
+    items: items.slice(offset, end),
+    nextCursor: end < items.length ? encode(end) : null
+  };
+}
 
 function randomToken(prefix) {
   return `${prefix}_${crypto.randomBytes(24).toString("hex")}`;
@@ -99,6 +154,174 @@ export function createMockHub(options = {}) {
   const projects = new Map();
   const credentials = new Map(); // token -> { kind: "user"|"agent"|"session", ... }
   const wsClients = new Set(); // { ws, projectId, credential, token }
+
+  // Step 2 access model state
+  let nextGithubId = 10000;
+  const hubState = {
+    mode: "approval",
+    onboardingComplete: true,
+    updatedAt: now(),
+    updatedBy: null,
+    schemaPhase: "dual_read",
+    legacyFallbackEnabled: true,
+    topLevel: {},
+    lastRun: null
+  };
+  const hubMembers = new Map(); // userId -> { userId, githubId, login, hubRole, enabled, lastLoginAt }
+  const repoPolicies = new Map(); // projectId -> { minRole, ownerId, installationId, status, fullName, whitelist, blacklist }
+  const mcpTokens = new Map(); // tokenId -> { tokenId, userId, scope, projectId, label, createdAt, lastUsedAt, expiresAt, revokedAt }
+
+  function hasAnyOwner() {
+    for (const m of hubMembers.values()) {
+      if (m.hubRole === "owner") return true;
+    }
+    return false;
+  }
+
+  function ensureHubMember(user, preferredRole) {
+    let m = hubMembers.get(user.userId);
+    if (!m) {
+      const assignedRole =
+        preferredRole ?? (!hasAnyOwner() ? "owner" : hubState.mode === "public" ? "user" : "guest");
+      nextGithubId += 1;
+      m = {
+        userId: user.userId,
+        githubId: nextGithubId,
+        login: user.username,
+        hubRole: assignedRole,
+        enabled: true,
+        lastLoginAt: now()
+      };
+      hubMembers.set(user.userId, m);
+    }
+    return m;
+  }
+
+  function ensureRepoPolicy(project, ownerIdOverride, installationIdOverride) {
+    let rp = repoPolicies.get(project.projectId);
+    if (!rp) {
+      const firstRepo = Array.from(project.repos)[0] ?? `org/${project.name}`;
+      let ownerGithubId = ownerIdOverride ?? 9001;
+      if (!ownerIdOverride) {
+        for (const mem of project.members.values()) {
+          if (mem.role === "owner") {
+            const hm = hubMembers.get(mem.userId);
+            if (hm) ownerGithubId = hm.githubId;
+            break;
+          }
+        }
+      }
+      rp = {
+        minRole: "whitelist_only",
+        ownerId: ownerGithubId,
+        installationId: installationIdOverride ?? 5001,
+        status: "active",
+        fullName: firstRepo,
+        whitelist: new Map(),
+        blacklist: new Map()
+      };
+      repoPolicies.set(project.projectId, rp);
+    } else if (project.repos.size > 0 && rp.fullName.startsWith("org/")) {
+      const firstRepo = Array.from(project.repos)[0];
+      if (firstRepo && rp.fullName !== firstRepo) rp.fullName = firstRepo;
+    }
+    return rp;
+  }
+
+  function evaluateRepo(member, project) {
+    const rp = ensureRepoPolicy(project);
+    const projectMember = project.members.get(member.userId);
+    const projectRole = projectMember?.role ?? null;
+    if (!member.enabled) {
+      return { allowed: false, reason: "ACCOUNT_DISABLED", relation: projectRole ?? "none", isOwner: false, manager: false, rp };
+    }
+    if (rp.status !== "active") {
+      return { allowed: false, reason: "REPO_UNAVAILABLE", relation: projectRole ?? "none", isOwner: false, manager: false, rp };
+    }
+    const isOwner = member.githubId === rp.ownerId || projectRole === "owner";
+    const manager = isOwner || projectRole === "admin";
+    const relation = isOwner ? "owner" : projectRole ?? "none";
+    if (isOwner || projectRole === "admin") {
+      return { allowed: true, reason: "REPO_OWNER_OR_ADMIN", relation, isOwner, manager, rp };
+    }
+    if (rp.blacklist.has(member.githubId)) {
+      return { allowed: false, reason: "REPO_BLACKLISTED", relation, isOwner, manager, rp };
+    }
+    if (rp.whitelist.has(member.githubId)) {
+      return { allowed: true, reason: "REPO_WHITELISTED", relation, isOwner, manager, rp };
+    }
+    if (rp.minRole === "whitelist_only") {
+      return { allowed: false, reason: "REPO_WHITELIST_REQUIRED", relation, isOwner, manager, rp };
+    }
+    if (ROLE_RANK[member.hubRole] >= ROLE_RANK[rp.minRole]) {
+      return { allowed: true, reason: "MIN_ROLE_MET", relation, isOwner, manager, rp };
+    }
+    return { allowed: false, reason: "HUB_ROLE_TOO_LOW", relation, isOwner, manager, rp };
+  }
+
+  function serializeRepo(member, project, details) {
+    const dec = evaluateRepo(member, project);
+    const fullName = Array.from(project.repos)[0] ?? dec.rp.fullName;
+    const base = {
+      projectId: project.projectId,
+      fullName,
+      status: dec.rp.status,
+      hubAccess: {
+        allowed: dec.allowed,
+        reason: dec.reason,
+        role: member.hubRole,
+        relation: dec.relation
+      },
+      github: {
+        ownerId: dec.rp.ownerId,
+        installationId: dec.rp.installationId
+      }
+    };
+    if (!details) return base;
+    const canManagePolicy = dec.manager || isSiteAdmin(member.hubRole);
+    return {
+      ...base,
+      policy: { minRole: dec.rp.minRole },
+      isOwner: dec.isOwner,
+      capabilities: { canManagePolicy, canManageApp: canManagePolicy }
+    };
+  }
+
+  function serializeTokenInfo(t) {
+    return {
+      tokenId: t.tokenId,
+      scope: t.scope,
+      projectId: t.projectId,
+      label: t.label,
+      createdAt: new Date(t.createdAt).toISOString(),
+      lastUsedAt: t.lastUsedAt === null ? null : new Date(t.lastUsedAt).toISOString(),
+      expiresAt: t.expiresAt === null ? null : new Date(t.expiresAt).toISOString(),
+      revoked: t.revokedAt !== null
+    };
+  }
+
+  function migrationCounts() {
+    let owners = 0;
+    let whitelist = 0;
+    for (const m of hubMembers.values()) {
+      if (m.hubRole === "owner") owners += 1;
+    }
+    for (const rp of repoPolicies.values()) {
+      whitelist += rp.whitelist.size;
+    }
+    return {
+      owners,
+      members: hubMembers.size,
+      policies: repoPolicies.size,
+      whitelist,
+      githubUsers: hubMembers.size,
+      missingUsers: 0,
+      boundProjects: projects.size,
+      missingPolicies: Math.max(0, projects.size - repoPolicies.size),
+      activeProofs: 0,
+      missingWhitelist: 0
+    };
+  }
 
   function nowIso() {
     return new Date(now()).toISOString();
@@ -473,6 +696,7 @@ export function createMockHub(options = {}) {
       };
       usersById.set(user.userId, user);
       usersByName.set(user.username, user);
+      ensureHubMember(user, m.role === "owner" ? "owner" : m.role === "admin" ? "hub_admin" : "user");
     }
 
     const ownerMember = ctx.members.find((m) => m.role === "owner") ?? ctx.members[0];
@@ -486,6 +710,7 @@ export function createMockHub(options = {}) {
       project.members.set(m.userId, { ...m });
     }
     for (const r of ctx.repos) project.repos.add(r);
+    ensureRepoPolicy(project);
     for (const a of ctx.agents) project.agents.set(a.agentId, { ...a });
     for (const s of ctx.sessions) {
       project.sessions.set(s.sessionId, { ...s, lastSeen: freshNow, online: true });
@@ -544,6 +769,7 @@ export function createMockHub(options = {}) {
         };
         usersById.set(userId, user);
         usersByName.set(user.username, user);
+        const hm = ensureHubMember(user);
         const token = randomToken("usr");
         credentials.set(token, { id: `u:${userId}`, kind: "user", userId, sessionId: null });
 
@@ -551,6 +777,7 @@ export function createMockHub(options = {}) {
           const seeded = projects.get(seededProjectId);
           if (seeded && !seeded.members.has(userId)) {
             seeded.members.set(userId, { userId, username: user.username, role: "owner" });
+            ensureRepoPolicy(seeded, hm.githubId);
           }
         }
         res = { token, userId };
@@ -562,6 +789,9 @@ export function createMockHub(options = {}) {
         if (!user || !user.passwordHash || !verifyPassword(body.password, user.passwordHash)) {
           throw new HubError(401, "UNAUTHENTICATED", "Invalid username or password");
         }
+        const hm = ensureHubMember(user);
+        if (!hm.enabled) throw new HubError(403, "ACCOUNT_DISABLED", "Account disabled");
+        hm.lastLoginAt = now();
         const token = randomToken("usr");
         credentials.set(token, { id: `u:${user.userId}`, kind: "user", userId: user.userId, sessionId: null });
         res = { token, userId: user.userId };
@@ -595,6 +825,7 @@ export function createMockHub(options = {}) {
           name: body.name,
           ownerUser
         });
+        ensureRepoPolicy(project);
         res = { projectId: project.projectId, name: project.name, role: "owner" };
         break;
       }
@@ -1193,12 +1424,550 @@ export function createMockHub(options = {}) {
     return output[op].parse(res);
   }
 
+  function handleRest(op, params, rawInput, authHeader) {
+    const parsed = restInput[op].safeParse(rawInput);
+    if (!parsed.success) {
+      if (op === "onboarding" || op === "setMode") {
+        throw new HubError(400, "INVALID_MODE", "Invalid access mode");
+      }
+      if (op === "add") {
+        throw new HubError(400, "INVALID_GITHUB_ID", "Invalid GitHub ID");
+      }
+      throw new HubError(400, "INVALID", parsed.error.issues[0]?.message ?? "Invalid request");
+    }
+    const body = parsed.data;
+    const { cred } = authenticate(authHeader);
+    if (cred.kind !== "user") {
+      throw new HubError(401, "UNAUTHENTICATED", "Human login token required");
+    }
+    const userObj = usersById.get(cred.userId);
+    if (!userObj) throw new HubError(401, "UNAUTHENTICATED", "User not found");
+    const actor = ensureHubMember(userObj);
+    if (!actor.enabled) throw new HubError(403, "ACCOUNT_DISABLED", "Account disabled");
+
+    const ts = now();
+    const admin = isSiteAdmin(actor.hubRole);
+    const owner = actor.hubRole === "owner";
+
+    let data;
+    let status = 200;
+
+    switch (op) {
+      case "session": {
+        let count = 0;
+        for (const p of projects.values()) {
+          if (evaluateRepo(actor, p).allowed) count += 1;
+        }
+        data = {
+          user: {
+            userId: actor.userId,
+            githubId: actor.githubId,
+            login: actor.login,
+            hubRole: actor.hubRole,
+            enabled: actor.enabled
+          },
+          capabilities: {
+            canAddRepo: canBindRepo(actor.hubRole, hubState.mode),
+            canManageSite: admin,
+            canTransferOwnership: owner,
+            canManageSettings: owner,
+            canCompleteOnboarding: owner && !hubState.onboardingComplete
+          },
+          hubAccessMode: hubState.mode,
+          onboarding: {
+            required: !hubState.onboardingComplete,
+            complete: hubState.onboardingComplete,
+            stage: hubState.onboardingComplete ? "complete" : "access_mode"
+          },
+          authorizedRepoCount: count
+        };
+        break;
+      }
+
+      case "onboarding": {
+        if (!owner) throw new HubError(403, "OWNER_REQUIRED", "Owner required");
+        if (hubState.onboardingComplete) throw new HubError(403, "ONBOARDING_CLOSED", "Onboarding closed");
+        hubState.mode = body.mode;
+        hubState.onboardingComplete = true;
+        hubState.updatedAt = ts;
+        hubState.updatedBy = actor.userId;
+        data = { mode: hubState.mode, onboarding: { complete: true, completedAt: ts } };
+        break;
+      }
+
+      case "repos":
+      case "mine": {
+        const isMine = op === "mine";
+        const list = [];
+        for (const p of projects.values()) {
+          const dec = evaluateRepo(actor, p);
+          if (isMine ? admin || dec.manager : dec.allowed) {
+            list.push(serializeRepo(actor, p, isMine));
+          }
+        }
+        if (isMine && actor.hubRole === "guest" && list.length === 0) {
+          throw new HubError(403, "FORBIDDEN", "Guest has no managed repos");
+        }
+        const q = body.search?.toLowerCase();
+        const filtered = list.filter((r) => !q || r.fullName.toLowerCase().includes(q));
+        const pg = paginate(filtered, body);
+        if (isMine) {
+          data = { repos: pg.items, nextCursor: pg.nextCursor };
+        } else {
+          const canAdd = canBindRepo(actor.hubRole, hubState.mode);
+          data = {
+            repos: pg.items,
+            nextCursor: pg.nextCursor,
+            emptyState: {
+              show: list.length === 0,
+              code: "NO_AUTHORIZED_REPOS",
+              title: "还没有可用仓库",
+              body: canAdd
+                ? "你已登录。可以添加自己的仓库，或等待站点管理员授权。"
+                : "你已登录。请等待仓库管理员授权。",
+              primaryAction: canAdd ? "ADD_REPO" : null
+            }
+          };
+        }
+        break;
+      }
+
+      case "repo": {
+        const p = projects.get(params.projectId);
+        if (!p) throw new HubError(404, "REPO_NOT_FOUND", "Repo not found");
+        if (!evaluateRepo(actor, p).allowed) {
+          throw new HubError(403, "REPO_ACCESS_DENIED", "Repo access denied");
+        }
+        data = serializeRepo(actor, p, true);
+        break;
+      }
+
+      case "usage":
+      case "tokens": {
+        const userTokens = Array.from(mcpTokens.values())
+          .filter((t) => t.userId === actor.userId)
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .map(serializeTokenInfo);
+        const pg = paginate(userTokens, body);
+        if (op === "tokens") {
+          data = { tokens: pg.items, nextCursor: pg.nextCursor };
+        } else {
+          const effectiveRepos = [];
+          for (const p of projects.values()) {
+            const dec = evaluateRepo(actor, p);
+            if (dec.allowed) {
+              effectiveRepos.push({
+                projectId: p.projectId,
+                fullName: Array.from(p.repos)[0] ?? dec.rp.fullName,
+                reason: dec.reason
+              });
+            }
+          }
+          data = {
+            mcpEndpoint: "/mcp",
+            tokens: pg.items,
+            nextCursor: pg.nextCursor,
+            effectiveRepos
+          };
+        }
+        break;
+      }
+
+      case "createToken": {
+        if (body.scope === "repo") {
+          const p = projects.get(body.projectId);
+          if (!p || !evaluateRepo(actor, p).allowed) {
+            throw new HubError(403, "REPO_ACCESS_DENIED", "Repo access denied");
+          }
+          const hasSession = Array.from(p.sessions.values()).some(
+            (s) => s.userId === actor.userId && isSessionOnline(s)
+          );
+          if (!hasSession) {
+            throw new HubError(403, "MCP_SESSION_REQUIRED", "Active session required");
+          }
+        }
+        const tokenId = crypto.randomUUID();
+        const plain = randomToken("mcp");
+        const rec = {
+          tokenId,
+          userId: actor.userId,
+          scope: body.scope,
+          projectId: body.projectId ?? null,
+          label: body.label,
+          createdAt: ts,
+          lastUsedAt: null,
+          expiresAt: body.expiresAt ? Date.parse(body.expiresAt) : null,
+          revokedAt: null
+        };
+        mcpTokens.set(tokenId, rec);
+        status = 201;
+        data = {
+          tokenId,
+          scope: rec.scope,
+          projectId: rec.projectId,
+          token: plain,
+          createdAt: new Date(rec.createdAt).toISOString(),
+          expiresAt: rec.expiresAt === null ? null : new Date(rec.expiresAt).toISOString()
+        };
+        break;
+      }
+
+      case "rotate": {
+        const old = mcpTokens.get(params.tokenId);
+        if (!old || old.userId !== actor.userId) {
+          throw new HubError(404, "TOKEN_NOT_FOUND", "Token not found");
+        }
+        if (old.revokedAt !== null) {
+          throw new HubError(409, "CONFLICT", "Token already revoked");
+        }
+        old.revokedAt = ts;
+        const freshId = crypto.randomUUID();
+        const plain = randomToken("mcp");
+        const fresh = {
+          tokenId: freshId,
+          userId: actor.userId,
+          scope: old.scope,
+          projectId: old.projectId,
+          label: old.label,
+          createdAt: ts,
+          lastUsedAt: null,
+          expiresAt: old.expiresAt,
+          revokedAt: null
+        };
+        mcpTokens.set(freshId, fresh);
+        status = 201;
+        data = {
+          tokenId: freshId,
+          scope: fresh.scope,
+          projectId: fresh.projectId,
+          token: plain,
+          createdAt: new Date(fresh.createdAt).toISOString(),
+          expiresAt: fresh.expiresAt === null ? null : new Date(fresh.expiresAt).toISOString(),
+          revokedAt: new Date(ts).toISOString()
+        };
+        break;
+      }
+
+      case "revoke": {
+        const t = mcpTokens.get(params.tokenId);
+        if (!t || (t.userId !== actor.userId && !admin)) {
+          throw new HubError(404, "TOKEN_NOT_FOUND", "Token not found");
+        }
+        if (t.revokedAt === null) t.revokedAt = ts;
+        data = { ok: true, revokedAt: new Date(t.revokedAt).toISOString() };
+        break;
+      }
+
+      case "bind": {
+        if (!canBindRepo(actor.hubRole, hubState.mode)) {
+          throw new HubError(403, "MODE_REPO_ADD_FORBIDDEN", "Cannot bind repo in current mode");
+        }
+        for (const existing of projects.values()) {
+          if (existing.repos.has(body.repo)) {
+            throw new HubError(409, "REPO_ALREADY_BOUND", "Repo already bound");
+          }
+        }
+        const project = createProjectRecord({
+          projectId: crypto.randomUUID(),
+          name: body.repo.split("/")[1] ?? body.repo,
+          ownerUser: userObj
+        });
+        project.repos.add(body.repo);
+        ensureRepoPolicy(project, actor.githubId, body.installationId);
+        status = 201;
+        data = {
+          projectId: project.projectId,
+          repo: body.repo,
+          status: "active",
+          policy: { minRole: "whitelist_only" }
+        };
+        break;
+      }
+
+      case "policy":
+      case "entries":
+      case "add":
+      case "remove": {
+        const p = projects.get(params.projectId);
+        if (!p) throw new HubError(404, "REPO_NOT_FOUND", "Repo not found");
+        const dec = evaluateRepo(actor, p);
+        if (!admin && !dec.manager) {
+          throw new HubError(403, "REPO_POLICY_FORBIDDEN", "Policy management forbidden");
+        }
+        const rp = dec.rp;
+        if (op === "policy") {
+          rp.minRole = body.minRole;
+          data = { projectId: p.projectId, minRole: rp.minRole, updatedAt: ts };
+        } else if (op === "entries") {
+          const map = body.listKind === "blacklist" ? rp.blacklist : rp.whitelist;
+          const items = Array.from(map.values()).sort((a, b) => a.githubId - b.githubId);
+          const pg = paginate(items, body);
+          data = { entries: pg.items, nextCursor: pg.nextCursor };
+        } else if (op === "add") {
+          const map = body.listKind === "blacklist" ? rp.blacklist : rp.whitelist;
+          if (map.has(body.githubId)) {
+            throw new HubError(409, "ENTRY_EXISTS", "Entry already exists");
+          }
+          const matchedUser = Array.from(hubMembers.values()).find((m) => m.githubId === body.githubId);
+          const entry = {
+            githubId: body.githubId,
+            userId: matchedUser?.userId ?? null,
+            login: matchedUser?.login ?? null,
+            listKind: body.listKind,
+            createdAt: ts
+          };
+          map.set(body.githubId, entry);
+          status = 201;
+          data = { entry };
+        } else {
+          const kind = params.listKind;
+          const gid = Number(params.githubId);
+          const map = kind === "blacklist" ? rp.blacklist : rp.whitelist;
+          if (!map.delete(gid)) {
+            throw new HubError(404, "ENTRY_NOT_FOUND", "Entry not found");
+          }
+          data = { ok: true };
+        }
+        break;
+      }
+
+      case "mode":
+      case "setMode": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        if (op === "setMode") {
+          hubState.mode = body.mode;
+          hubState.updatedAt = ts;
+          hubState.updatedBy = actor.userId;
+        }
+        data = {
+          mode: hubState.mode,
+          onboardingComplete: hubState.onboardingComplete,
+          updatedAt: hubState.updatedAt,
+          updatedBy: hubState.updatedBy
+        };
+        break;
+      }
+
+      case "users": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        const q = body.q?.toLowerCase();
+        const filtered = Array.from(hubMembers.values())
+          .filter((m) => {
+            if (body.role && m.hubRole !== body.role) return false;
+            if (body.enabled !== undefined && m.enabled !== (body.enabled === "true")) return false;
+            if (q && !(m.login ?? "").toLowerCase().includes(q)) return false;
+            return true;
+          })
+          .map((m) => {
+            let count = 0;
+            if (m.enabled) {
+              for (const p of projects.values()) {
+                if (evaluateRepo(m, p).allowed) count += 1;
+              }
+            }
+            return {
+              userId: m.userId,
+              githubId: m.githubId,
+              login: m.login,
+              hubRole: m.hubRole,
+              enabled: m.enabled,
+              authorizedRepoCount: count,
+              lastLoginAt: m.lastLoginAt
+            };
+          });
+        const pg = paginate(filtered, body);
+        data = { users: pg.items, nextCursor: pg.nextCursor };
+        break;
+      }
+
+      case "role": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        const target = hubMembers.get(params.userId);
+        if (!target) throw new HubError(404, "NOT_FOUND", "User not found");
+        if (target.hubRole === "owner") {
+          throw new HubError(400, "OWNER_DEMOTION_FORBIDDEN", "Owner cannot be demoted");
+        }
+        target.hubRole = body.role;
+        data = { userId: target.userId, hubRole: target.hubRole };
+        break;
+      }
+
+      case "status": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        const target = hubMembers.get(params.userId);
+        if (!target) throw new HubError(404, "NOT_FOUND", "User not found");
+        if (target.hubRole === "owner" && !body.enabled) {
+          throw new HubError(400, "OWNER_DISABLE_FORBIDDEN", "Owner cannot be disabled");
+        }
+        target.enabled = body.enabled;
+        if (!body.enabled) {
+          for (const t of mcpTokens.values()) {
+            if (t.userId === target.userId && t.revokedAt === null) t.revokedAt = ts;
+          }
+        }
+        data = { userId: target.userId, enabled: target.enabled };
+        break;
+      }
+
+      case "deleteUser": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        const target = hubMembers.get(params.userId);
+        if (!target) throw new HubError(404, "NOT_FOUND", "User not found");
+        if (target.hubRole === "owner") {
+          throw new HubError(400, "OWNER_DELETE_FORBIDDEN", "Owner cannot be deleted");
+        }
+        target.enabled = false;
+        data = { ok: true };
+        break;
+      }
+
+      case "transfer": {
+        if (!owner) throw new HubError(403, "OWNER_REQUIRED", "Owner required");
+        const target = hubMembers.get(body.targetUserId);
+        if (!target || !target.enabled || target.userId === actor.userId) {
+          throw new HubError(400, "INVALID", "Invalid transfer target");
+        }
+        actor.hubRole = "hub_admin";
+        target.hubRole = "owner";
+        data = { ownerUserId: target.userId, targetUserId: target.userId, transferredAt: ts };
+        break;
+      }
+
+      case "settings":
+      case "setSettings": {
+        if (!owner) throw new HubError(403, "OWNER_REQUIRED", "Owner required");
+        if (op === "setSettings") {
+          if (body.settings.siteName) hubState.topLevel.siteName = body.settings.siteName;
+          if (body.settings.legacyFallbackEnabled !== undefined) {
+            if (hubState.schemaPhase !== "dual_read") {
+              throw new HubError(409, "MIGRATION_NOT_READY", "Cannot change fallback outside dual_read");
+            }
+            hubState.legacyFallbackEnabled = body.settings.legacyFallbackEnabled;
+          }
+        }
+        data = {
+          topLevel: hubState.topLevel.siteName ? { siteName: hubState.topLevel.siteName } : {},
+          legacy: {
+            fallbackEnabled: hubState.legacyFallbackEnabled,
+            schemaPhase: hubState.schemaPhase,
+            legacyTables: ["hub_users", "hub_repositories", "hub_proofs", "hub_policy"],
+            envFlags: { bootstrapConfigured: false, appConfigured: false }
+          }
+        };
+        break;
+      }
+
+      case "migration": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        data = {
+          schemaPhase: hubState.schemaPhase,
+          legacyFallbackEnabled: hubState.legacyFallbackEnabled,
+          counts: migrationCounts(),
+          canCutover: hubState.schemaPhase === "dual_read" && Boolean(hubState.lastRun?.equivalent),
+          rollbackNotes: "切换后仍保留旧表，如需回退请先切回 dual_read。",
+          lastRun: hubState.lastRun
+        };
+        break;
+      }
+
+      case "reconcile": {
+        if (!admin) throw new HubError(403, "SITE_ADMIN_REQUIRED", "Site admin required");
+        const report = { equivalent: true, counts: migrationCounts(), reportId: crypto.randomUUID() };
+        hubState.lastRun = { ...report, sentAt: ts, epoch: 1 };
+        status = 202;
+        data = report;
+        break;
+      }
+
+      case "cutover": {
+        if (!owner) throw new HubError(403, "OWNER_REQUIRED", "Owner required");
+        if (!hubState.lastRun?.equivalent) {
+          throw new HubError(409, "MIGRATION_NOT_READY", "Run reconcile first");
+        }
+        hubState.schemaPhase = "new_only";
+        hubState.legacyFallbackEnabled = false;
+        data = { schemaPhase: "new_only", cutoverAt: ts };
+        break;
+      }
+
+      case "rollback": {
+        if (!owner) throw new HubError(403, "OWNER_REQUIRED", "Owner required");
+        hubState.schemaPhase = "dual_read";
+        hubState.legacyFallbackEnabled = true;
+        data = { schemaPhase: "dual_read", rolledBackAt: ts };
+        break;
+      }
+
+      default:
+        throw new HubError(404, "NOT_FOUND", `Unsupported REST op ${op}`);
+    }
+
+    return { status, data: restOutput[op].parse(data) };
+  }
+
+  function matchRest(method, pathname) {
+    for (const { op, pattern } of restPatterns) {
+      const m = pattern.exec(`${method} ${pathname}`);
+      if (m) return { op, params: m.groups ?? {} };
+    }
+    return null;
+  }
+
   function createHttpServer() {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
       if (req.method === "GET" && url.pathname === "/health") {
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, mode: "contract-mock" }));
+        return;
+      }
+
+      const restMatch = url.pathname.startsWith("/v1/") ? matchRest(req.method, url.pathname) : null;
+      if (restMatch) {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          try {
+            if (req.method !== "GET" && url.search) {
+              throw new HubError(400, "INVALID", "Query parameters only allowed on GET");
+            }
+            const rawStr = Buffer.concat(chunks).toString("utf8");
+            const rawInput =
+              req.method === "GET"
+                ? Object.fromEntries(url.searchParams)
+                : rawStr
+                  ? JSON.parse(rawStr)
+                  : {};
+            const { status, data } = handleRest(
+              restMatch.op,
+              restMatch.params,
+              rawInput,
+              req.headers.authorization
+            );
+            res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+            res.end(JSON.stringify(data));
+          } catch (err) {
+            if (err instanceof HubError) {
+              const body = failure.parse({ error: { code: err.code, message: err.message } });
+              res.writeHead(err.status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+              res.end(JSON.stringify(body));
+              return;
+            }
+            if (err instanceof SyntaxError) {
+              const body = failure.parse({
+                error: { code: "INVALID", message: "Invalid JSON body" }
+              });
+              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify(body));
+              return;
+            }
+            const body = failure.parse({
+              error: { code: "INTERNAL", message: "Mock hub internal error" }
+            });
+            res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify(body));
+          }
+        });
         return;
       }
 
@@ -1339,6 +2108,57 @@ export function createMockHub(options = {}) {
       revokeTokenForTest(token, closeCode = 4401) {
         credentials.delete(token);
         closeWsFor((c) => c.token === token, closeCode, "revoked_for_test");
+      },
+      setHubMode(mode, onboardingComplete = true) {
+        hubState.mode = mode;
+        hubState.onboardingComplete = onboardingComplete;
+      },
+      setHubMemberRole(userId, hubRole, enabled = true) {
+        const user = usersById.get(userId);
+        if (!user) throw new Error("Unknown userId");
+        const m = ensureHubMember(user);
+        m.hubRole = hubRole;
+        m.enabled = enabled;
+        return m;
+      },
+      getHubMember(userId) {
+        return hubMembers.get(userId);
+      },
+      setRepoPolicy(projectId, minRole) {
+        const p = projects.get(projectId);
+        if (!p) throw new Error("Unknown projectId");
+        const rp = ensureRepoPolicy(p);
+        rp.minRole = minRole;
+      },
+      addRepoListEntry(projectId, listKind, githubId) {
+        const p = projects.get(projectId);
+        if (!p) throw new Error("Unknown projectId");
+        const rp = ensureRepoPolicy(p);
+        const map = listKind === "blacklist" ? rp.blacklist : rp.whitelist;
+        map.set(githubId, { githubId, userId: null, login: null, listKind, createdAt: now() });
+      },
+      issueUserToken(username, hubRole, enabled = true) {
+        let user = usersByName.get(username);
+        if (!user) {
+          const userId = crypto.randomUUID();
+          user = { userId, username, passwordHash: "" };
+          usersById.set(userId, user);
+          usersByName.set(username, user);
+        }
+        // Preserve unique-owner invariant across Hub members.
+        if (hubRole === "owner") {
+          for (const existing of hubMembers.values()) {
+            if (existing.userId !== user.userId && existing.hubRole === "owner") {
+              existing.hubRole = "hub_admin";
+            }
+          }
+        }
+        const m = ensureHubMember(user, hubRole);
+        m.hubRole = hubRole;
+        m.enabled = enabled;
+        const token = randomToken("usr");
+        credentials.set(token, { id: `u:${user.userId}`, kind: "user", userId: user.userId, sessionId: null });
+        return { token, userId: user.userId, username: user.username, githubId: m.githubId };
       }
     }
   };
