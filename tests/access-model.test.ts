@@ -40,6 +40,21 @@ test("repo precedence across every Hub role, project relationship and threshold"
   }
 });
 
+
+test("GitHub repo collaborators gain automatic access unless whitelist_only or blacklisted", () => {
+  const guest:HubMember = {userId:randomUUID(),githubId:42,login:"collab",hubRole:"guest",enabled:true};
+  const base = {
+    bound:true,status:"active",ownerId:99,projectRole:"developer" as const,
+    blacklisted:false,whitelisted:false,collaborator:true,minRole:"user" as const,
+  };
+  assert.deepEqual(evaluateRepoAccess(guest,base),{allowed:true,reason:"REPO_COLLABORATOR"});
+  assert.deepEqual(evaluateRepoAccess(guest,{...base,minRole:"owner"}),{allowed:true,reason:"REPO_COLLABORATOR"});
+  assert.deepEqual(evaluateRepoAccess(guest,{...base,minRole:"whitelist_only"}),{allowed:false,reason:"REPO_WHITELIST_REQUIRED"});
+  assert.deepEqual(evaluateRepoAccess(guest,{...base,minRole:"whitelist_only",whitelisted:true}),{allowed:true,reason:"REPO_WHITELISTED"});
+  assert.deepEqual(evaluateRepoAccess(guest,{...base,blacklisted:true}),{allowed:false,reason:"REPO_BLACKLISTED"});
+  assert.deepEqual(evaluateRepoAccess({...guest,enabled:false},base),{allowed:false,reason:"ACCOUNT_DISABLED"});
+});
+
 test("MySQL REST onboarding, identity, live ACLs, ownership race, cutover and rollback",async t => {
   const {pool,close} = await temporaryDatabase();
   t.after(close);
