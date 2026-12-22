@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
   Caption1,
-  Input,
   MessageBar,
   MessageBarBody,
   Popover,
@@ -14,25 +13,13 @@ import {
   PopoverTrigger
 } from "@fluentui/react-components";
 import {
-  ArrowSync16Regular,
-  Board20Regular,
-  BranchFork20Regular,
-  Chat20Regular,
-  Edit16Regular,
-  Laptop20Regular,
-  Pin16Filled,
-  Pin16Regular,
-  Settings20Regular,
-  TaskListSquareLtr20Regular,
-  Warning20Regular
+  ArrowSync16Regular
 } from "@fluentui/react-icons";
 import { callV1, formatErrorForUser, IdempotentRequestTracker, TongqiApiError } from "@/lib/api";
 import {
   ACCESS_MODE_META,
   ACCESS_REASON_META,
-  accessModePillClass,
   HUB_ROLE_META,
-  hubRolePillClass
 } from "@/lib/access";
 import { isSessionOnlineAt, ROLE_META } from "@/lib/presence";
 import type {
@@ -63,8 +50,9 @@ import {
   type StoredPanelSession
 } from "@/lib/storage";
 import { useAuthSession } from "./AuthGate";
-import { AppFrame } from "./AppFrame";
-import { RepoSidebar } from "./RepoSidebar";
+import { AppFrame, WorkspaceCommands } from "./AppFrame";
+import { useNarrow } from "./useNarrow";
+import { RepoActions, RepoSidebar } from "./RepoSidebar";
 import { WorkspaceSnapshotSkeleton } from "@/components/BentoSkeleton";
 import { OverviewPanel, type NavSection } from "@/components/OverviewPanel";
 import { MessagesView } from "@/components/MessagesView";
@@ -92,7 +80,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   const router = useRouter();
   const searchParams = useSearchParams();
   const { auth, onAuthExpired } = useAuthSession();
-  const { repos, loading: loadingRepos, findRepoByFullName, refreshRepos, session, updateRepoPrefs } = useAuthorizedRepos();
+  const { repos, loading: loadingRepos, findRepoByFullName, refreshRepos, session } = useAuthorizedRepos();
 
   const targetRepo = findRepoByFullName(owner, repoName);
   const selectedProjectId = targetRepo?.projectId ?? null;
@@ -111,10 +99,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
   const [staleRecoveryNotice, setStaleRecoveryNotice] = useState<string | null>(null);
   const [issuedAgentSecret, setIssuedAgentSecret] = useState<OneTimeIssuedAgent | null>(null);
-  const [remarkOpen, setRemarkOpen] = useState(false);
-  const [remarkDraft, setRemarkDraft] = useState("");
-  const [remarkSaving, setRemarkSaving] = useState(false);
-  const [remarkErr, setRemarkErr] = useState<string | null>(null);
+  const mobile = useNarrow();
 
   const idempotencyRef = useRef(new IdempotentRequestTracker());
   const realtimeRef = useRef<ProjectRealtimeClient | null>(null);
@@ -654,43 +639,30 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
     : 0;
   const pendingReplyCount = context ? context.messages.filter((m) => m.needsReply).length : 0;
 
-  const tabs: Array<{ id: RepoTab; label: string; icon: React.ReactNode; badge?: number; tone?: string }> = [
-    { id: "overview", label: "动态总览", icon: <Board20Regular style={{ width: 16, height: 16 }} /> },
-    {
-      id: "messages",
-      label: "消息与结论",
-      icon: <Chat20Regular style={{ width: 16, height: 16 }} />,
-      badge: pendingReplyCount > 0 ? pendingReplyCount : undefined,
-      tone: "tq-pill-brand"
-    },
-    {
-      id: "tasks",
-      label: "任务",
-      icon: <TaskListSquareLtr20Regular style={{ width: 16, height: 16 }} />,
-      badge: activeTaskCount > 0 ? activeTaskCount : undefined
-    },
-    {
-      id: "conflicts",
-      label: "冲突",
-      icon: <Warning20Regular style={{ width: 16, height: 16 }} />,
-      badge: conflictCount > 0 ? conflictCount : undefined,
-      tone: "tq-pill-warning"
-    },
-    {
-      id: "dependencies",
-      label: "依赖与约定",
-      icon: <BranchFork20Regular style={{ width: 16, height: 16 }} />,
-      badge: waitingDepsCount > 0 ? waitingDepsCount : undefined
-    },
-    {
-      id: "sessions",
-      label: "在线设备",
-      icon: <Laptop20Regular style={{ width: 16, height: 16 }} />,
-      badge: onlineSessionCount > 0 ? onlineSessionCount : undefined,
-      tone: "tq-pill-success"
-    },
-    { id: "settings", label: "项目设置", icon: <Settings20Regular style={{ width: 16, height: 16 }} /> }
+  const tabs: { id: RepoTab; label: string }[] = [
+    { id: "overview", label: "总览" },
+    { id: "messages", label: mobile ? "消息" : "消息与结论" },
+    { id: "tasks", label: "任务" },
+    { id: "conflicts", label: "冲突" },
+    { id: "dependencies", label: "依赖与约定" },
+    { id: "sessions", label: "在线设备" },
+    { id: "settings", label: "项目设置" }
   ];
+  const navLinks = tabs.map(t => (
+    <Link key={t.id} href={repoTabPath(fullName, t.id)}
+      data-testid={`nav-${t.id === "settings" ? "admin" : t.id}`}
+      className={`tq-repo-tab${tab === t.id ? " is-active" : ""}`}
+      aria-current={tab === t.id ? "page" : undefined}>
+      {t.label}
+    </Link>
+  ));
+  const accessDetails = session && (
+    <div className="tq-row tq-secondary">
+      <span data-testid="hub-role-badge">{HUB_ROLE_META[session.user.hubRole].label}</span>
+      <span data-testid="hub-mode-badge">{ACCESS_MODE_META[session.hubAccessMode].label}</span>
+    </div>
+  );
+  const preferences = targetRepo && <RepoActions key={targetRepo.projectId} repo={targetRepo} header />;
 
   const syncLabel =
     syncStatus.state === "ws_live"
@@ -722,190 +694,26 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   return (
     <AppFrame leftSidebar={<RepoSidebar activeFullName={fullName} />}>
       <div className="tq-workspace-page" data-testid="panel-home">
-        {/* Compact Repo Header */}
+        <WorkspaceCommands context={context} />
         <header className="tq-repo-header">
           <div className="tq-repo-header-top">
-            <div className="tq-row" style={{ gap: 10, flexWrap: "wrap", minWidth: 0 }}>
-              <h1 className="tq-repo-title mono">{fullName}</h1>
-              {targetRepo ? (
-                <>
-                  <button
-                    type="button"
-                    className={`tq-repo-header-pin-btn${targetRepo.prefs?.pinned ? " is-pinned" : ""}`}
-                    title={targetRepo.prefs?.pinned ? "取消置顶" : "置顶仓库"}
-                    aria-label={targetRepo.prefs?.pinned ? `取消置顶 ${fullName}` : `置顶 ${fullName}`}
-                    data-testid="header-repo-pin-btn"
-                    onClick={() => {
-                      void updateRepoPrefs(targetRepo.projectId, {
-                        pinned: !targetRepo.prefs?.pinned
-                      }).catch(() => {});
-                    }}
-                  >
-                    {targetRepo.prefs?.pinned ? (
-                      <Pin16Filled aria-hidden="true" />
-                    ) : (
-                      <Pin16Regular aria-hidden="true" />
-                    )}
-                  </button>
-                  <Popover
-                    open={remarkOpen}
-                    onOpenChange={(_, data) => {
-                      if (data.open) {
-                        setRemarkDraft(targetRepo.prefs?.remark ?? "");
-                        setRemarkErr(null);
-                      }
-                      setRemarkOpen(data.open);
-                    }}
-                    positioning={{ position: "below", align: "start" }}
-                    trapFocus
-                  >
-                    <PopoverTrigger disableButtonEnhancement>
-                      <button
-                        type="button"
-                        className={`tq-repo-header-remark-btn${targetRepo.prefs?.remark ? " has-remark" : ""}`}
-                        title={targetRepo.prefs?.remark ? `备注：${targetRepo.prefs.remark}（点击编辑）` : "添加个人备注"}
-                        aria-label={`编辑 ${fullName} 的备注`}
-                        data-testid="header-repo-remark-btn"
-                      >
-                        <Edit16Regular aria-hidden="true" />
-                        <span className="tq-truncate" style={{ maxWidth: 200 }}>
-                          {targetRepo.prefs?.remark?.trim() || "备注"}
-                        </span>
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverSurface
-                      className="tq-remark-popover"
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          e.stopPropagation();
-                          setRemarkOpen(false);
-                        }
-                      }}
-                    >
-                      <div className="tq-stack-xs">
-                        <span className="tq-remark-title tq-truncate">{fullName}</span>
-                        <Input
-                          size="small"
-                          value={remarkDraft}
-                          maxLength={120}
-                          autoFocus
-                          placeholder="输入个人备注（最多 120 字）"
-                          aria-label="仓库个人备注"
-                          disabled={remarkSaving}
-                          onChange={(_, d) => setRemarkDraft(d.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void (async () => {
-                                setRemarkSaving(true);
-                                setRemarkErr(null);
-                                try {
-                                  await updateRepoPrefs(targetRepo.projectId, {
-                                    remark: remarkDraft.trim()
-                                  });
-                                  setRemarkOpen(false);
-                                } catch {
-                                  setRemarkErr("保存失败，请重试");
-                                } finally {
-                                  setRemarkSaving(false);
-                                }
-                              })();
-                            }
-                          }}
-                        />
-                        {remarkErr ? <span className="tq-remark-err">{remarkErr}</span> : null}
-                        <div className="tq-row-between" style={{ gap: 6, marginTop: 2 }}>
-                          <Button
-                            size="small"
-                            appearance="subtle"
-                            disabled={remarkSaving || !targetRepo.prefs?.remark}
-                            onClick={() => {
-                              void (async () => {
-                                setRemarkSaving(true);
-                                setRemarkErr(null);
-                                try {
-                                  await updateRepoPrefs(targetRepo.projectId, { remark: "" });
-                                  setRemarkOpen(false);
-                                } catch {
-                                  setRemarkErr("保存失败，请重试");
-                                } finally {
-                                  setRemarkSaving(false);
-                                }
-                              })();
-                            }}
-                          >
-                            清空
-                          </Button>
-                          <div className="tq-row" style={{ gap: 6 }}>
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              disabled={remarkSaving}
-                              onClick={() => setRemarkOpen(false)}
-                            >
-                              取消
-                            </Button>
-                            <Button
-                              size="small"
-                              appearance="primary"
-                              disabled={remarkSaving}
-                              onClick={() => {
-                                void (async () => {
-                                  setRemarkSaving(true);
-                                  setRemarkErr(null);
-                                  try {
-                                    await updateRepoPrefs(targetRepo.projectId, {
-                                      remark: remarkDraft.trim()
-                                    });
-                                    setRemarkOpen(false);
-                                  } catch {
-                                    setRemarkErr("保存失败，请重试");
-                                  } finally {
-                                    setRemarkSaving(false);
-                                  }
-                                })();
-                              }}
-                            >
-                              {remarkSaving ? "保存中" : "保存"}
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    </PopoverSurface>
-                  </Popover>
-                </>
-              ) : null}
-              {syncBadge}
-              {context?.project.role ? (
-                <span className="tq-pill tq-pill-neutral">
-                  {ROLE_META[context.project.role].label}
-                </span>
-              ) : null}
-              {targetRepo?.hubAccess?.reason ? (
-                <span className="tq-pill tq-pill-info" data-testid="repo-access-reason-badge">
-                  {ACCESS_REASON_META[targetRepo.hubAccess.reason].label}
-                </span>
-              ) : null}
-              {session?.user.hubRole ? (
-                <span className={hubRolePillClass(session.user.hubRole)} data-testid="hub-role-badge">
-                  {HUB_ROLE_META[session.user.hubRole].label}
-                </span>
-              ) : null}
-              {session?.hubAccessMode ? (
-                <span className={accessModePillClass(session.hubAccessMode)} data-testid="hub-mode-badge">
-                  {ACCESS_MODE_META[session.hubAccessMode].label}
-                </span>
-              ) : null}
-              {targetRepo?.stale ? (
-                <span className="tq-pill tq-pill-warning">目录同步已过期</span>
-              ) : null}
+            <div className="tq-row">
+              <h1 className="tq-repo-title">{fullName}</h1>
+              {!mobile && preferences}
             </div>
-
-            <div className="tq-row" style={{ gap: 8 }}>
+            <div className="tq-row">
+              {!mobile && syncBadge}
+              {mobile && <Popover positioning="below-end">
+                <PopoverTrigger disableButtonEnhancement>
+                  <Button appearance="subtle" aria-label="访问详情与仓库操作" data-testid="access-details-trigger">•••</Button>
+                </PopoverTrigger>
+                <PopoverSurface>{accessDetails}{preferences}</PopoverSurface>
+              </Popover>}
               <Button
                 size="small"
-                appearance={currentPanelSession ? "outline" : "primary"}
-                disabled={busy || !selectedProjectId}
+                data-testid="topbar-session-btn"
+                appearance={currentPanelSession || tab !== "overview" ? "subtle" : "primary"}
+                disabled={busy || !context || context.project.role === "observer"}
                 onClick={() => {
                   if (currentPanelSession) {
                     router.push(repoTabPath(fullName, "sessions"));
@@ -920,34 +728,36 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
                 <Button
                   size="small"
                   appearance="subtle"
-                  icon={<ArrowSync16Regular />}
+                  aria-label="刷新项目快照" title="刷新项目快照" icon={<ArrowSync16Regular />}
                   onClick={() => void fetchContext(selectedProjectId, readToken, false)}
                 >
-                  刷新
                 </Button>
               ) : null}
             </div>
           </div>
 
-          {/* Horizontal Tab Nav (Real Links) */}
+          <div className="tq-access-line">
+            <div className="tq-row">
+              {context && <span>{ROLE_META[context.project.role].label}</span>}
+              {targetRepo && <span data-testid="repo-access-reason-badge">
+                {ACCESS_REASON_META[targetRepo.hubAccess.reason].label}
+              </span>}
+              {targetRepo?.stale && <span>目录同步已过期</span>}
+            </div>
+            {mobile ? syncBadge : accessDetails}
+          </div>
           <nav className="tq-repo-tabs" aria-label="仓库导航">
-            {tabs.map((t) => (
-              <Link
-                key={t.id}
-                href={repoTabPath(fullName, t.id)}
-                data-testid={`nav-${t.id === "settings" ? "admin" : t.id}`}
-                className={`tq-repo-tab${tab === t.id ? " is-active" : ""}`}
-                aria-current={tab === t.id ? "page" : undefined}
-              >
-                {t.icon}
-                <span>{t.label}</span>
-                {t.badge !== undefined ? (
-                  <span className={`tq-pill tq-tabular ${t.tone ?? "tq-pill-neutral"}`}>
-                    {t.badge}
-                  </span>
-                ) : null}
-              </Link>
-            ))}
+            {mobile ? <>
+              {navLinks.slice(0, 3)}
+              <Popover positioning="below-end">
+                <PopoverTrigger disableButtonEnhancement>
+                  <Button appearance="subtle" data-testid="repo-more-trigger">
+                    {tabs.slice(3).find(t => t.id === tab)?.label ?? "更多"} ▾
+                  </Button>
+                </PopoverTrigger>
+                <PopoverSurface><div className="tq-stack-xs">{navLinks.slice(3)}</div></PopoverSurface>
+              </Popover>
+            </> : navLinks}
           </nav>
         </header>
 
@@ -974,8 +784,8 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
               该仓库可能尚未绑定、你当前无访问权限，或目录同步已过期。
             </Caption1>
             <div className="tq-row" style={{ gap: 8 }}>
-              <Button appearance="primary" onClick={() => router.push("/my-repos")}>
-                前往我的仓库
+              <Button appearance="primary" onClick={() => router.push("/")}>
+                返回工作台
               </Button>
               <Button appearance="outline" onClick={() => void refreshRepos(false)}>
                 刷新列表

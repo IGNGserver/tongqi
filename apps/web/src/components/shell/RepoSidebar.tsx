@@ -11,6 +11,7 @@ import {
 } from "@fluentui/react-components";
 import {
   Add16Regular,
+  ArrowSync16Regular,
   Edit16Regular,
   Pin16Filled,
   Pin16Regular,
@@ -26,9 +27,11 @@ interface RepoSidebarProps {
 
 function RepoRemarkPopover({
   repo,
+  header,
   onSave
 }: {
   repo: AuthorizedRepo;
+  header: boolean;
   onSave: (remark: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -61,7 +64,7 @@ function RepoRemarkPopover({
     <Popover
       open={open}
       onOpenChange={handleOpenChange}
-      positioning={{ position: "after", align: "top" }}
+      positioning="below-start"
       trapFocus
     >
       <PopoverTrigger disableButtonEnhancement>
@@ -70,10 +73,11 @@ function RepoRemarkPopover({
           className="tq-repo-action-btn"
           title={repo.prefs?.remark ? "编辑备注" : "添加备注"}
           aria-label={`编辑 ${repo.fullName} 的备注`}
-          data-testid={`repo-remark-btn-${repo.fullName}`}
+          data-testid={header ? "header-repo-remark-btn" : `repo-remark-btn-${repo.fullName}`}
           onClick={(e) => e.stopPropagation()}
         >
           <Edit16Regular aria-hidden="true" />
+          {header && <span className="tq-truncate">{repo.prefs?.remark || "备注"}</span>}
         </button>
       </PopoverTrigger>
       <PopoverSurface
@@ -88,6 +92,7 @@ function RepoRemarkPopover({
       >
         <div className="tq-stack-xs">
           <span className="tq-remark-title tq-truncate">{repo.fullName}</span>
+          <span className="tq-muted">备注仅自己可见</span>
           <Input
             size="small"
             value={draft}
@@ -98,7 +103,7 @@ function RepoRemarkPopover({
             disabled={saving}
             onChange={(_, d) => setDraft(d.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (!e.nativeEvent.isComposing && e.key === "Enter") {
                 e.preventDefault();
                 void commit(draft);
               }
@@ -134,8 +139,36 @@ function RepoRemarkPopover({
   );
 }
 
+export function RepoActions({ repo, header = false }: { repo: AuthorizedRepo; header?: boolean }) {
+  const { updateRepoPrefs } = useAuthorizedRepos();
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const pinned = !!repo.prefs?.pinned;
+  return (
+    <div className={header ? "tq-header-actions" : "tq-repo-nav-actions"}>
+      <button type="button" className="tq-repo-action-btn"
+        title={pinned ? "取消置顶" : "置顶仓库"} aria-pressed={pinned}
+        aria-label={`${pinned ? "取消置顶" : "置顶"} ${repo.fullName}`}
+        disabled={saving} data-testid={header ? "header-repo-pin-btn" : `repo-pin-btn-${repo.fullName}`}
+        onClick={async () => {
+          setSaving(true);
+          setFailed(false);
+          try { await updateRepoPrefs(repo.projectId, { pinned: !pinned }); }
+          catch { setFailed(true); }
+          finally { setSaving(false); }
+        }}>
+        {pinned ? <Pin16Filled aria-hidden /> : <Pin16Regular aria-hidden />}
+      </button>
+      <RepoRemarkPopover header={header} repo={repo} onSave={async remark => {
+        await updateRepoPrefs(repo.projectId, { remark });
+      }} />
+      {failed && <span role="alert">置顶未保存，请重试</span>}
+    </div>
+  );
+}
+
 export function RepoSidebar({ activeFullName }: RepoSidebarProps) {
-  const { repos, loading, error, staleRepoCount, session, updateRepoPrefs } = useAuthorizedRepos();
+  const { repos, loading, error, staleRepoCount, session, refreshing, refreshAll } = useAuthorizedRepos();
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {
@@ -157,9 +190,6 @@ export function RepoSidebar({ activeFullName }: RepoSidebarProps) {
     const isStale = Boolean(repo.stale);
     const isPinned = Boolean(repo.prefs?.pinned);
     const remark = repo.prefs?.remark?.trim() ?? "";
-    const [owner, name] = repo.fullName.includes("/")
-      ? [repo.fullName.split("/")[0], repo.fullName.split("/").slice(1).join("/")]
-      : ["", repo.fullName];
     const tooltip = remark ? `${repo.fullName} — ${remark}` : repo.fullName;
 
     return (
@@ -175,23 +205,15 @@ export function RepoSidebar({ activeFullName }: RepoSidebarProps) {
           data-testid={`sidebar-repo-${repo.fullName}`}
         >
           <div className="tq-repo-nav-main">
-            <span
-              className={`tq-status-dot${
-                isStale ? " is-warning" : repo.status === "active" ? " is-online" : ""
-              }`}
-              aria-hidden="true"
-            />
             <div className="tq-repo-nav-text">
               <span className="tq-repo-nav-name-row">
-                <span className="tq-repo-nav-name tq-truncate">{name}</span>
+                <span className="tq-repo-nav-name tq-truncate">{repo.fullName}</span>
                 {isPinned ? (
                   <Pin16Filled className="tq-repo-pin-badge" aria-label="已置顶" />
                 ) : null}
               </span>
               {remark ? (
                 <span className="tq-repo-nav-remark tq-truncate">{remark}</span>
-              ) : owner ? (
-                <span className="tq-repo-nav-owner tq-truncate">{owner}</span>
               ) : null}
             </div>
           </div>
@@ -206,27 +228,7 @@ export function RepoSidebar({ activeFullName }: RepoSidebarProps) {
           ) : null}
         </Link>
 
-        <div className="tq-repo-nav-actions">
-          <button
-            type="button"
-            className={`tq-repo-action-btn${isPinned ? " is-pinned" : ""}`}
-            title={isPinned ? "取消置顶" : "置顶仓库"}
-            aria-label={isPinned ? `取消置顶 ${repo.fullName}` : `置顶 ${repo.fullName}`}
-            data-testid={`repo-pin-btn-${repo.fullName}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              void updateRepoPrefs(repo.projectId, { pinned: !isPinned }).catch(() => {});
-            }}
-          >
-            {isPinned ? <Pin16Filled aria-hidden="true" /> : <Pin16Regular aria-hidden="true" />}
-          </button>
-          <RepoRemarkPopover
-            repo={repo}
-            onSave={async (nextRemark) => {
-              await updateRepoPrefs(repo.projectId, { remark: nextRemark });
-            }}
-          />
-        </div>
+        <RepoActions repo={repo} />
       </div>
     );
   };
@@ -241,11 +243,15 @@ export function RepoSidebar({ activeFullName }: RepoSidebarProps) {
               {repos.length}
             </span>
           </span>
+          <div className="tq-row">
+            <Button appearance="subtle" size="small" icon={<ArrowSync16Regular />} disabled={refreshing}
+              aria-label="刷新仓库列表" title="刷新仓库列表" onClick={() => void refreshAll(true)} />
           {canAddRepo ? (
             <Link href="/my-repos" className="tq-sidebar-icon-btn" title="绑定新仓库">
               <Add16Regular aria-hidden="true" />
             </Link>
           ) : null}
+          </div>
         </div>
 
         <Input
@@ -280,6 +286,7 @@ export function RepoSidebar({ activeFullName }: RepoSidebarProps) {
           </div>
         ) : (
           <>
+            {pinnedRepos.length > 0 && <span className="tq-sidebar-heading">已置顶</span>}
             {pinnedRepos.map(renderRepoRow)}
             {pinnedRepos.length > 0 && unpinnedRepos.length > 0 ? (
               <div className="tq-sidebar-divider" aria-hidden="true" />

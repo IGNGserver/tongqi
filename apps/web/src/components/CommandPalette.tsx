@@ -758,6 +758,7 @@ export function CommandPalette({
   }, [filteredItems]);
 
   function handleDialogKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
