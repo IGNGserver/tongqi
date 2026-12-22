@@ -163,7 +163,7 @@ try {
   assert.equal(overlap.conflicts[0].level, "warn");
   await visible("导航面板");
   await nav("nav-messages");
-  await page.locator(".tq-composer-toggle").click();
+  await page.getByTestId("message-composer-toggle").click();
   await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).click();
   await page.getByTestId("message-task-select").click();
   await page.getByRole("listbox").getByRole("option", { name: "分页接口" }).first().click();

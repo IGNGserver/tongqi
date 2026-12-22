@@ -1,3 +1,4 @@
+import { matrix } from "./visual.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -202,8 +203,36 @@ async function run() {
       await group.getByRole("radio", { name: themeName === "light" ? /浅色模式/ : /深色模式/ }).click();
       await target.waitForFunction((t) => document.documentElement.dataset.theme === t, themeName);
     };
+    async function navigate(target, id) {
+      const switcher = target.getByTestId("panel-switcher-trigger");
+      if (await switcher.isVisible()) await switcher.click();
+      await target.getByTestId(id).click();
+      await target.getByTestId("panel-home").or(target.getByTestId("panel-my-repos"))
+        .or(target.getByTestId("panel-usage")).or(target.getByTestId("panel-site-admin")).first().waitFor();
+    }
+    async function selectOption(target, trigger, label) {
+      await trigger.click();
+      await target.getByRole("listbox").getByRole("option", { name: label }).first().click();
+    }
+    async function roleChoices(target) {
+      await target.getByTestId("site-user-role-select").first().click();
+      const options = target.getByRole("listbox").getByRole("option");
+      await options.first().waitFor();
+      const labels = await options.locator(".tq-dropdown-option-row .tq-truncate").allTextContents();
+      await target.keyboard.press("Escape");
+      return labels;
+    }
+    async function openRepo(target, fullName) {
+      const item = target.getByTestId("sidebar-repo-" + fullName);
+      if (target.viewportSize().width <= 900) {
+        await target.getByRole("button", { name: "切换仓库侧边栏" }).click();
+      }
+      await item.click();
+      await target.getByRole("heading", { name: fullName, exact: true }).waitFor();
+      await target.getByTestId("repo-access-reason-badge").waitFor();
+    }
     const refresh = async (target) => {
-      await target.reload({ waitUntil: "domcontentloaded" });
+      await target.goto(webOrigin, { waitUntil: "networkidle" });
     };
     const openUserPage = async (user, viewport = { width: 1280, height: 860 }) => {
       const context = await browser.newContext({ viewport });
@@ -229,6 +258,7 @@ async function run() {
     const firstFocused = await page.evaluate(() => document.activeElement?.className || "");
     assert.ok(firstFocused.includes("skip-link"), `Expected skip-link focus, got: ${firstFocused}`);
 
+    await matrix(page, "auth");
     // 2. Simulate the GitHub callback in a separate page, entirely on loopback.
     const mock = async (op,body,token="") => fetch(mockOrigin+"/v1/"+op,{
       method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
@@ -253,12 +283,17 @@ async function run() {
     assert.equal(new URL(callback.url()).search,"");
     await callback.close();
 
+    await page.getByTestId("kpi-tasks").waitFor({ state: "attached" });
+    await matrix(page, "overview");
     // 3. Verify seeded official fixture data renders accurately
+    await page.getByTestId("nav-tasks").click();
     await page.getByText("分页接口").first().waitFor({ timeout: 10_000 });
     await page.getByText("导航面板").first().waitFor({ timeout: 10_000 });
+    await page.getByTestId("nav-messages").click();
     await page.getByText("游标缺失时读取第一页").first().waitFor({ timeout: 10_000 });
-    await page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("sync-status-badge").filter({ hasText: /已同步|实时同步/ }).waitFor({ timeout: 10_000 });
 
+    await matrix(page, "messages");
     // 3b. Verify ThemeSwitcher 3-state capsule persists to localStorage and toggles dataset.theme
     const themeGroup = page.getByRole("radiogroup", { name: "主题模式" });
     await themeGroup.getByRole("radio", { name: /深色模式/ }).click();
@@ -289,12 +324,13 @@ async function run() {
     await page.keyboard.press("Escape");
     await page.getByTestId("user-menu-signout").waitFor({ state: "detached", timeout: 5_000 });
 
-    const nav = page.getByRole("navigation", { name: "看板导航" });
+    const nav = page.getByRole("navigation", { name: "仓库导航" });
 
     // Check Conflicts view renders fixture warn conflict
     await page.getByTestId("nav-conflicts").click();
     await page.getByText("lib/list.ts").first().waitFor({ timeout: 10_000 });
 
+    await matrix(page, "conflicts");
     // 4. Create a clean new project, add repo, add member, issue & dismiss one-time Agent token
     const devReg = await fetch(`${mockOrigin}/v1/register`, {
       method: "POST",
@@ -306,7 +342,7 @@ async function run() {
     await mock("add_repo",{projectId,repo:"org/tongqi-demo",requestId:crypto.randomUUID()},owner.token);
     await mock("set_member",{projectId,username:"e2e_member",role:"developer",requestId:crypto.randomUUID()},owner.token);
     await page.reload();
-    await page.getByLabel("切换当前项目").selectOption(projectId);
+    await openRepo(page, "org/tongqi-demo");
     await page.getByTestId("nav-admin").click();
     await page.getByText("e2e_member").first().waitFor({ timeout: 10_000 });
 
@@ -322,13 +358,15 @@ async function run() {
     await page.getByTestId("dismiss-agent-token-btn").click();
     await tokenEl.waitFor({ state: "detached", timeout: 5_000 });
 
+    await matrix(page, "agents");
     // 5. Open panel session for this project (verify no "发送心跳" button when online)
     await page.getByTestId("nav-sessions").click();
     await page.getByTestId("open-session-btn").click();
     await page.getByTestId("panel-session-status").filter({ hasText: "协作中" }).waitFor({ timeout: 10_000 });
     assert.equal(await page.getByRole("button", { name: "发送心跳" }).count(), 0);
-    await page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("sync-status-badge").filter({ hasText: /已同步|实时同步/ }).waitFor({ timeout: 10_000 });
 
+    await matrix(page, "sessions");
     // 6. Start task, precheck conflicts, update actual scope with drift, post decision, finish & record merge
     await page.getByTestId("nav-tasks").click();
     await page.getByTestId("new-task-btn").click();
@@ -346,8 +384,10 @@ async function run() {
     await page.getByTestId("task-status-checks").filter({ hasText: "无检查" }).waitFor({ timeout: 5_000 });
     await page.getByTestId("task-status-merge").filter({ hasText: "未合并" }).waitFor({ timeout: 5_000 });
 
+    await matrix(page, "task-detail");
     // Switch to actual scope, add unplanned file, precheck, save -> verify drift badge
-    await page.getByTestId("scope-source-select").selectOption("actual");
+    await page.getByTestId("scope-source-select").getByRole("radio", { name: "实际改动" }).click();
+    assert.equal(await page.getByTestId("scope-source-select").getByRole("radio", { name: "实际改动" }).getAttribute("aria-checked"), "true");
     await page.getByTestId("scope-path-input").fill("src/gateway-extra.ts");
     await page.getByTestId("add-scope-btn").click();
     await page.getByTestId("precheck-conflicts-btn").click();
@@ -357,8 +397,10 @@ async function run() {
 
     // Post decision in Messages & Decisions (verify single calm safety note, no repeated card warning)
     await page.getByTestId("nav-messages").click();
+    await page.getByTestId("message-composer-toggle").click();
     await page.getByTestId("messages-safety-note").waitFor({ timeout: 5_000 });
-    await page.getByTestId("message-kind-select").selectOption("decision");
+    await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).click();
+    assert.equal(await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).getAttribute("aria-checked"), "true");
     await page.getByTestId("message-text-input").fill("网关错误码统一按 v1 Failure 返回");
     await page.getByTestId("send-message-btn").click();
     await page.getByText("网关错误码统一按 v1 Failure 返回").waitFor({ timeout: 5_000 });
@@ -420,7 +462,7 @@ async function run() {
     // Simulate WS disconnect and verify automatic reconnect back to ws_live
     hub._testing.dropAllWebSockets(1012);
     await page.waitForTimeout(400);
-    await page.getByTestId("sync-status-badge").filter({ hasText: "已同步" }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("sync-status-badge").filter({ hasText: /已同步|实时同步/ }).waitFor({ timeout: 10_000 });
 
     // 8. Mobile readability check (375x812) + Tasks mobile back button + light/dark themes
     await page.setViewportSize({ width: 375, height: 812 });
@@ -440,6 +482,9 @@ async function run() {
     await themeGroup.getByRole("radio", { name: /自动/ }).click();
 
     // Verify mobile back button toggles detail -> list view
+    if (await page.getByRole("list", { name: "项目任务列表" }).isVisible()) {
+      await page.getByRole("listitem").filter({ hasText: "支付网关接口" }).first().click();
+    }
     await page.getByTestId("mobile-back-to-tasks").click();
     await page.getByRole("list", { name: "项目任务列表" }).waitFor({ timeout: 5_000 });
 
@@ -478,20 +523,20 @@ async function run() {
       "Approval guest empty state should explain guest cannot add repos"
     );
     assert.ok(
-      approvalGuestEmpty.includes("「审批模式」"),
+      approvalGuestEmpty.includes("审批模式"),
       "Approval guest guidance must name the active 审批模式 (not a hardcoded mode)"
     );
-    assert.ok((await guestPage.getByTestId("nav-home").innerText()).includes("首页"));
+    assert.ok((await guestPage.getByTestId("nav-home").innerText()).includes("工作台"));
     assert.ok((await guestPage.getByTestId("nav-usage").innerText()).includes("使用设置"));
     assert.equal(await guestPage.getByTestId("nav-my-repos").count(), 0, "Guest nav must omit 我的仓库");
     assert.equal(await guestPage.getByTestId("nav-site-admin").count(), 0, "Guest nav must omit 站点管理");
     assert.equal(await guestPage.getByRole("button", { name: "使用 GitHub 登录" }).count(), 0, "Guest must not be redirected to login");
     assert.equal(new URL(guestPage.url()).search, "", "Guest dashboard URL must not carry login query");
     await guestPage.getByTestId("user-menu-trigger").waitFor();
-    await guestPage.getByTestId("nav-usage").click();
+    await navigate(guestPage, "nav-usage");
     await guestPage.getByTestId("panel-usage").waitFor();
     await guestPage.getByTestId("mcp-endpoint-url").filter({ hasText: "/mcp" }).waitFor();
-    await guestPage.getByTestId("nav-home").click();
+    await navigate(guestPage, "nav-home");
     await guestPage.getByTestId("home-empty-state").waitFor();
     // API outcomes for guest: zero repos is a normal 200 empty-state; bind and
     // site administration are rejected server-side, not just hidden in UI.
@@ -536,7 +581,7 @@ async function run() {
       }));
       assertNoHorizontalOverflow(metrics, `guest empty state ${themeName}`);
       await shot(guestPage, `e2e-guest-empty-${themeName}-375`);
-      await guestPage.getByTestId("nav-usage").click();
+      await navigate(guestPage, "nav-usage");
       await guestPage.getByTestId("panel-usage").waitFor();
       await guestPage.waitForTimeout(120);
       metrics = await guestPage.evaluate(() => ({
@@ -545,13 +590,14 @@ async function run() {
       }));
       assertNoHorizontalOverflow(metrics, `guest usage ${themeName}`);
       await shot(guestPage, `e2e-guest-usage-${themeName}-375`);
-      await guestPage.getByTestId("nav-home").click();
+      await navigate(guestPage, "nav-home");
       await guestPage.getByTestId("home-empty-state").waitFor();
     }
     await guestPage.getByRole("radiogroup", { name: "主题模式" }).getByRole("radio", { name: /自动/ }).click();
     await guestPage.setViewportSize({ width: 1280, height: 860 });
     await guestPage.waitForTimeout(150);
 
+    await matrix(guestPage, "guest-empty");
     // 8b-ii. Owner in approval mode: zero-repo empty state + full 4-section IA,
     // 使用设置 tokens, 我的仓库 stepper (← 上一步 draft preservation), bind repo.
     const ownerCtx = await openUserPage(siteOwner);
@@ -562,7 +608,7 @@ async function run() {
     await ownerPage.getByTestId("home-empty-state").waitFor();
     await ownerPage.getByTestId("empty-add-repo-btn").waitFor();
     for (const [navId, label] of [
-      ["nav-home", "首页"],
+      ["nav-home", "工作台"],
       ["nav-usage", "使用设置"],
       ["nav-my-repos", "我的仓库"],
       ["nav-site-admin", "站点管理"]
@@ -580,8 +626,9 @@ async function run() {
     await ownerPage.getByRole("radiogroup", { name: "主题模式" }).getByRole("radio", { name: /自动/ }).click();
 
     // 使用设置: create, rotate, and revoke MCP token
-    await ownerPage.getByTestId("nav-usage").click();
+    await navigate(ownerPage, "nav-usage");
     await ownerPage.getByTestId("panel-usage").waitFor();
+    await ownerPage.getByTestId("mcp-create-toggle").click();
     await ownerPage.getByTestId("mcp-token-label-input").fill("e2e-codex-token");
     await ownerPage.getByTestId("create-mcp-token-btn").click();
     await ownerPage.getByTestId("minted-mcp-token").waitFor();
@@ -592,8 +639,9 @@ async function run() {
     await ownerPage.getByTestId("revoke-mcp-token-btn").first().click();
     await ownerPage.getByText(/已吊销/).first().waitFor();
 
+    await matrix(ownerPage, "settings");
     // 我的仓库: auto-sync CTA + collapsed manual ID fallback draft preservation + bind + precedence
-    await ownerPage.getByTestId("nav-my-repos").click();
+    await navigate(ownerPage, "nav-my-repos");
     await ownerPage.getByTestId("panel-my-repos").waitFor();
     await ownerPage.getByTestId("sync-github-repos-btn").waitFor();
     await ownerPage.getByTestId("sync-github-repos-btn").click();
@@ -613,6 +661,7 @@ async function run() {
     assert.equal(await ownerPage.getByTestId("bind-install-id-input").inputValue(), "9001");
     assert.equal(await ownerPage.getByTestId("bind-repo-id-input").inputValue(), "7001");
 
+    await matrix(ownerPage, "manual-bind");
     // Submit bind & inspect precedence banner + policy + allowlist/blacklist
     await ownerPage.getByTestId("bind-repo-submit-btn").click();
     await ownerPage.getByTestId("repo-precedence-banner").waitFor();
@@ -628,6 +677,7 @@ async function run() {
       return data.repos.find((r) => r.fullName === "org/step3-demo")?.projectId;
     });
     assert.ok(step3ProjectId, "Bound org/step3-demo projectId should be discoverable via /v1/my/repos");
+    await matrix(ownerPage, "policy");
     // New bind default must match the real backend: repo_access_policies.min_role = user.
     const boundRepos = (await api(siteOwner.token, "GET", "/v1/my/repos")).data.repos;
     assert.equal(
@@ -637,7 +687,7 @@ async function run() {
     );
     // Reset to whitelist_only explicitly for the role-gating scenarios below; tests
     // must not rely on bind defaults to decide who can see the repo.
-    await ownerPage.getByTestId("repo-min-role-select").selectOption("whitelist_only");
+    await selectOption(ownerPage, ownerPage.getByTestId("repo-min-role-select"), "仅白名单可访问");
     await ownerPage.getByTestId("save-repo-policy-btn").click();
     await ownerPage.getByText(/已更新最低角色层级为「仅白名单可访问」/).waitFor();
 
@@ -673,7 +723,7 @@ async function run() {
       "OWNER_REQUIRED"
     );
     // Approval + user may bind their own repo through the UI (mode-driven action).
-    await userPage.getByTestId("nav-my-repos").click();
+    await navigate(userPage, "nav-my-repos");
     await userPage.getByTestId("panel-my-repos").waitFor();
     await userPage.getByTestId("toggle-bind-stepper-btn").waitFor();
     await userPage.getByTestId("toggle-bind-stepper-btn").click();
@@ -700,7 +750,7 @@ async function run() {
     );
     // Repo owner (user role) manages their own repo policy: restrict to whitelist_only
     // so other roles only reach user-demo through the owner overlay.
-    await userPage.getByTestId("repo-min-role-select").selectOption("whitelist_only");
+    await selectOption(userPage, userPage.getByTestId("repo-min-role-select"), "仅白名单可访问");
     await userPage.getByTestId("save-repo-policy-btn").click();
     await userPage.getByText(/已更新最低角色层级为「仅白名单可访问」/).waitFor();
     assert.equal(
@@ -709,11 +759,11 @@ async function run() {
       "whitelist_only"
     );
     // 首页 outcome: only the repo this user owns is visible; step3 stays whitelist-only.
-    await userPage.getByTestId("nav-home").click();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/user-demo" }).waitFor();
-    assert.equal(await userPage.getByTestId("home-repo-card").count(), 1);
+    await navigate(userPage, "nav-home");
+    await openRepo(userPage, "org/user-demo");
+    assert.equal(await userPage.locator('[data-testid^="sidebar-repo-"]').count(), 1);
     assert.ok(
-      (await userPage.getByTestId("home-repo-card").innerText()).includes("仓库所有者/管理员"),
+      (await userPage.getByTestId("repo-access-reason-badge").innerText()).includes("仓库所有者/管理员"),
       "Owned repo card should show owner/admin reason"
     );
     const userReposInitial = await api(regularUser.token, "GET", "/v1/repos");
@@ -731,7 +781,7 @@ async function run() {
     }));
     await shot(userPage, "e2e-user-home-light-375");
     assertNoHorizontalOverflow(userMetrics, "user home light");
-    await userPage.getByTestId("nav-my-repos").click();
+    await navigate(userPage, "nav-my-repos");
     await userPage.getByTestId("panel-my-repos").waitFor();
     await userPage.getByTestId("my-repo-item").filter({ hasText: "org/user-demo" }).waitFor();
     await userPage.waitForTimeout(150);
@@ -747,8 +797,8 @@ async function run() {
     }
     await userPage.getByRole("radiogroup", { name: "主题模式" }).getByRole("radio", { name: /自动/ }).click();
     await userPage.setViewportSize({ width: 1280, height: 860 });
-    await userPage.getByTestId("nav-home").click();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/user-demo" }).waitFor();
+    await navigate(userPage, "nav-home");
+    await openRepo(userPage, "org/user-demo");
     await userPage.waitForTimeout(150);
     for (const themeName of ["light", "dark"]) {
       await setTheme(userPage, themeName);
@@ -769,7 +819,7 @@ async function run() {
     }
     // hub_admin cannot bind a new repo via API in approval only if guest; in
     // approval hub_admin may bind. Verify site management surface instead.
-    await adminPage.getByTestId("nav-site-admin").click();
+    await navigate(adminPage, "nav-site-admin");
     await adminPage.getByTestId("panel-site-admin").waitFor();
     await adminPage.getByTestId("site-tab-mode").waitFor();
     await adminPage.getByTestId("site-tab-users").waitFor();
@@ -790,9 +840,7 @@ async function run() {
     await adminGuestRow.waitFor();
     assert.equal(await adminGuestRow.getByTestId("site-user-role-select").count(), 1, "Non-owner rows keep role select");
     assert.equal(await adminGuestRow.getByTestId("site-user-status-btn").count(), 1, "Non-owner rows keep status button");
-    const roleOptionTexts = await adminPage
-      .locator('[data-testid="site-user-role-select"] option')
-      .evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]);
+    const roleOptionTexts = await roleChoices(adminPage);
     assert.deepEqual(roleOptionTexts.sort(), ["中枢管理员", "普通用户", "访客"].sort());
     await adminPage.waitForTimeout(150);
     for (const themeName of ["light", "dark"]) {
@@ -800,12 +848,13 @@ async function run() {
       await shot(adminPage, `e2e-admin-site-admin-users-${themeName}-1280`);
     }
     await adminPage.getByRole("radiogroup", { name: "主题模式" }).getByRole("radio", { name: /自动/ }).click();
+    await matrix(adminPage, "users");
     // hub_admin may promote/demote a non-owner role (real UI + API).
-    await adminGuestRow.getByTestId("site-user-role-select").selectOption("user");
+    await selectOption(adminPage, adminGuestRow.getByTestId("site-user-role-select"), "普通用户");
     await adminPage.getByText("已将 @e2e_guest_zero 的中枢角色更新为「普通用户」。").waitFor();
     let usersAfterPromote = await api(adminUser.token, "GET", "/v1/site/users?q=e2e_guest_zero");
     assert.equal(usersAfterPromote.data.users.find((u) => u.userId === guestUser.userId).hubRole, "user");
-    await adminGuestRow.getByTestId("site-user-role-select").selectOption("guest");
+    await selectOption(adminPage, adminGuestRow.getByTestId("site-user-role-select"), "访客");
     await adminPage.getByText("已将 @e2e_guest_zero 的中枢角色更新为「访客」。").waitFor();
     usersAfterPromote = await api(adminUser.token, "GET", "/v1/site/users?q=e2e_guest_zero");
     assert.equal(usersAfterPromote.data.users.find((u) => u.userId === guestUser.userId).hubRole, "guest");
@@ -870,7 +919,7 @@ async function run() {
     assert.equal((await sessionOf(guestUser.token)).capabilities.canAddRepo, false);
     assert.equal((await sessionOf(regularUser.token)).capabilities.canAddRepo, false, "user cannot bind in private");
     assert.equal((await sessionOf(siteOwner.token)).capabilities.canAddRepo, true, "owner can bind in private");
-    await adminPage.getByTestId("nav-home").click();
+    await navigate(adminPage, "nav-home");
     await adminPage.getByTestId("hub-mode-badge").filter({ hasText: "纯私有" }).waitFor();
     await adminPage.getByTestId("home-empty-state").waitFor();
     assert.ok(
@@ -878,7 +927,7 @@ async function run() {
       "hub_admin empty-state guidance in private mode should mention owner-only binding"
     );
     // Private mode: hub_admin 我的仓库 shows warning, no bind button, API bind denied.
-    await adminPage.getByTestId("nav-my-repos").click();
+    await navigate(adminPage, "nav-my-repos");
     await adminPage.getByTestId("panel-my-repos").waitFor();
     await adminPage.getByText("当前模式下你不能绑定新仓库").waitFor();
     assert.equal(await adminPage.getByTestId("toggle-bind-stepper-btn").count(), 0, "hub_admin must not get bind button in private");
@@ -901,7 +950,7 @@ async function run() {
       }));
       assertNoHorizontalOverflow(metrics, `hub_admin my-repos ${themeName}`);
       await shot(adminPage, `e2e-admin-my-repos-${themeName}-375`);
-      await adminPage.getByTestId("nav-site-admin").click();
+      await navigate(adminPage, "nav-site-admin");
       await adminPage.getByTestId("panel-site-admin").waitFor();
       await adminPage.getByTestId("site-tab-users").click();
       await adminPage.getByTestId("owner-role-locked").waitFor();
@@ -915,7 +964,7 @@ async function run() {
     }
     await adminPage.getByRole("radiogroup", { name: "主题模式" }).getByRole("radio", { name: /自动/ }).click();
     await adminPage.setViewportSize({ width: 1280, height: 860 });
-    await adminPage.getByTestId("nav-home").click();
+    await navigate(adminPage, "nav-home");
     await adminPage.getByTestId("home-empty-state").waitFor();
     await adminPage.waitForTimeout(120);
 
@@ -930,9 +979,9 @@ async function run() {
     await refresh(userPage);
     await userPage.getByTestId("panel-home").waitFor();
     await userPage.getByTestId("hub-mode-badge").filter({ hasText: "纯私有" }).waitFor();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/user-demo" }).waitFor();
-    assert.equal(await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).count(), 0);
-    await userPage.getByTestId("nav-my-repos").click();
+    await openRepo(userPage, "org/user-demo");
+    assert.equal(await userPage.getByTestId("sidebar-repo-org/step3-demo").count(), 0);
+    await navigate(userPage, "nav-my-repos");
     await userPage.getByTestId("panel-my-repos").waitFor();
     await userPage.getByText("当前模式下你不能绑定新仓库").waitFor();
     assert.equal(await userPage.getByTestId("toggle-bind-stepper-btn").count(), 0, "user must not get bind button in private");
@@ -947,13 +996,13 @@ async function run() {
     await refresh(ownerPage);
     await ownerPage.getByTestId("panel-home").waitFor();
     await ownerPage.getByTestId("hub-mode-badge").filter({ hasText: "纯私有" }).waitFor();
-    await ownerPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
-    await ownerPage.getByTestId("nav-my-repos").click();
+    await openRepo(ownerPage, "org/step3-demo");
+    await navigate(ownerPage, "nav-my-repos");
     await ownerPage.getByTestId("panel-my-repos").waitFor();
     await ownerPage.getByTestId("toggle-bind-stepper-btn").waitFor();
 
     // Mode switch 2: hub_admin switches private -> public via 站点管理.
-    await adminPage.getByTestId("nav-site-admin").click();
+    await navigate(adminPage, "nav-site-admin");
     await adminPage.getByTestId("panel-site-admin").waitFor();
     await adminPage.getByTestId("site-tab-mode").click();
     await adminPage.getByTestId("access-mode-option-public").click();
@@ -964,7 +1013,7 @@ async function run() {
     assert.equal((await sessionOf(regularUser.token)).capabilities.canAddRepo, true, "user can bind in public");
     assert.equal((await sessionOf(adminUser.token)).capabilities.canAddRepo, true, "hub_admin can bind in public");
     assert.equal((await sessionOf(siteOwner.token)).capabilities.canAddRepo, true, "owner can bind in public");
-    await adminPage.getByTestId("nav-home").click();
+    await navigate(adminPage, "nav-home");
     await adminPage.getByTestId("hub-mode-badge").filter({ hasText: "公开模式" }).waitFor();
     await refresh(guestPage);
     await guestPage.getByTestId("home-empty-state").waitFor();
@@ -972,7 +1021,7 @@ async function run() {
     await guestPage.getByTestId("hub-role-badge").filter({ hasText: "访客" }).waitFor();
     const publicGuestEmpty = await guestPage.getByTestId("home-empty-state").innerText();
     assert.ok(
-      publicGuestEmpty.includes("「公开模式」"),
+      publicGuestEmpty.includes("公开模式"),
       "Public guest guidance must name 公开模式 (regression: used to hardcode 审批模式)"
     );
     assert.equal(
@@ -993,7 +1042,7 @@ async function run() {
     await userPage.getByTestId("panel-home").waitFor();
     await userPage.getByTestId("hub-mode-badge").filter({ hasText: "公开模式" }).waitFor();
     await userPage.getByTestId("hub-role-badge").filter({ hasText: "普通用户" }).waitFor();
-    await userPage.getByTestId("nav-my-repos").click();
+    await navigate(userPage, "nav-my-repos");
     await userPage.getByTestId("panel-my-repos").waitFor();
     await userPage.getByTestId("toggle-bind-stepper-btn").waitFor();
     await refresh(ownerPage);
@@ -1001,7 +1050,7 @@ async function run() {
     await ownerPage.getByTestId("hub-mode-badge").filter({ hasText: "公开模式" }).waitFor();
 
     // Mode switch 3: back to approval for the repo-rule precedence scenarios.
-    await adminPage.getByTestId("nav-site-admin").click();
+    await navigate(adminPage, "nav-site-admin");
     await adminPage.getByTestId("panel-site-admin").waitFor();
     await adminPage.getByTestId("site-tab-mode").click();
     await adminPage.getByTestId("access-mode-option-approval").click();
@@ -1020,11 +1069,11 @@ async function run() {
     // 黑名单 > 白名单 > 最低角色层级; repo owner/admin overlay always allowed.
     // Step 1: minimum role = user. user (rank 1) and hub_admin (rank 2) see the repo;
     // guest (rank 0) is denied; owner (repo owner) sees via overlay.
-    await ownerPage.getByTestId("nav-my-repos").click();
+    await navigate(ownerPage, "nav-my-repos");
     await ownerPage.getByTestId("panel-my-repos").waitFor();
     await ownerPage.getByTestId("my-repo-item").filter({ hasText: "org/step3-demo" }).click();
     await ownerPage.getByTestId("repo-policy-editor").getByText("org/step3-demo").first().waitFor();
-    await ownerPage.getByTestId("repo-min-role-select").selectOption("user");
+    await selectOption(ownerPage, ownerPage.getByTestId("repo-min-role-select"), "普通用户及以上");
     await ownerPage.getByTestId("save-repo-policy-btn").click();
     await ownerPage.getByText(/已更新最低角色层级为「普通用户及以上」/).waitFor();
     // Whitelist a guest: 白名单 > 最低角色层级.
@@ -1035,9 +1084,9 @@ async function run() {
     await ownerPage.getByTestId("allowlist-entry-row").filter({ hasText: "@e2e_guest_zero" }).waitFor();
     // Whitelisted guest sees the repo in 首页 (access outcome, not just banner).
     await refresh(guestPage);
-    await guestPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(guestPage, "org/step3-demo");
     assert.equal(await guestPage.getByTestId("home-empty-state").count(), 0);
-    const guestCardText = await guestPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).innerText();
+    const guestCardText = await guestPage.getByTestId("repo-access-reason-badge").innerText();
     assert.ok(guestCardText.includes("白名单授权"), `Whitelisted guest card should show whitelist reason, got: ${guestCardText}`);
     let guestReposNow = await api(guestUser.token, "GET", "/v1/repos");
     assert.equal(guestReposNow.data.repos.length, 1);
@@ -1053,12 +1102,12 @@ async function run() {
     // user sees MIN_ROLE_MET for step3 plus own repo; hub_admin sees step3 too.
     await refresh(userPage);
     await userPage.getByTestId("panel-home").waitFor();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(userPage, "org/step3-demo");
     assert.ok(
-      (await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).innerText()).includes("满足最低角色层级"),
+      (await userPage.getByTestId("repo-access-reason-badge").innerText()).includes("满足最低角色层级"),
       "User card for min_role=user should show MIN_ROLE_MET reason"
     );
-    assert.equal(await userPage.getByTestId("home-repo-card").count(), 2);
+    assert.equal(await userPage.locator('[data-testid^="sidebar-repo-"]').count(), 2);
     const userReposMinUser = await api(regularUser.token, "GET", "/v1/repos");
     assert.equal(
       userReposMinUser.data.repos.find((r) => r.fullName === "org/step3-demo").hubAccess.reason,
@@ -1066,34 +1115,34 @@ async function run() {
     );
     await refresh(adminPage);
     await adminPage.getByTestId("panel-home").waitFor();
-    await adminPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(adminPage, "org/step3-demo");
     assert.ok(
-      (await adminPage.getByTestId("home-repo-card").innerText()).includes("满足最低角色层级"),
+      (await adminPage.getByTestId("repo-access-reason-badge").innerText()).includes("满足最低角色层级"),
       "hub_admin card for min_role=user should show MIN_ROLE_MET reason"
     );
-    assert.equal(await adminPage.getByTestId("home-repo-card").count(), 1);
+    assert.equal(await adminPage.locator('[data-testid^="sidebar-repo-"]').count(), 1);
 
     // Step 2: raise min_role to owner. Whitelisted guest keeps access (白名单 >
     // 最低角色层级); user and hub_admin are denied; repo owner overlay still allowed.
     await ownerPage.getByTestId("my-repo-item").filter({ hasText: "org/step3-demo" }).click();
-    await ownerPage.getByTestId("repo-min-role-select").selectOption("owner");
+    await selectOption(ownerPage, ownerPage.getByTestId("repo-min-role-select"), "仅站长");
     await ownerPage.getByTestId("save-repo-policy-btn").click();
     await ownerPage.getByText(/已更新最低角色层级为「仅站长」/).waitFor();
     await refresh(guestPage);
-    await guestPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(guestPage, "org/step3-demo");
     assert.ok(
-      (await guestPage.getByTestId("home-repo-card").innerText()).includes("白名单授权"),
+      (await guestPage.getByTestId("repo-access-reason-badge").innerText()).includes("白名单授权"),
       "Whitelist must win over raised min_role (owner)"
     );
     await refresh(userPage);
     await userPage.getByTestId("panel-home").waitFor();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/user-demo" }).waitFor();
+    await openRepo(userPage, "org/user-demo");
     assert.equal(
-      await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).count(),
+      await userPage.getByTestId("sidebar-repo-org/step3-demo").count(),
       0,
       "min_role=owner must deny a hub user who is not repo owner/admin"
     );
-    assert.equal(await userPage.getByTestId("home-repo-card").count(), 1);
+    assert.equal(await userPage.locator('[data-testid^="sidebar-repo-"]').count(), 1);
     const userReposDenied = await api(regularUser.token, "GET", "/v1/repos");
     assert.deepEqual(userReposDenied.data.repos.map((r) => r.fullName), ["org/user-demo"]);
     await expectApiError(regularUser.token, "GET", `/v1/repos/${step3ProjectId}`, undefined, 403, "REPO_ACCESS_DENIED");
@@ -1104,9 +1153,9 @@ async function run() {
     await expectApiError(adminUser.token, "GET", `/v1/repos/${step3ProjectId}`, undefined, 403, "REPO_ACCESS_DENIED");
     await refresh(ownerPage);
     await ownerPage.getByTestId("panel-home").waitFor();
-    await ownerPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(ownerPage, "org/step3-demo");
     assert.ok(
-      (await ownerPage.getByTestId("home-repo-card").innerText()).includes("仓库所有者/管理员"),
+      (await ownerPage.getByTestId("repo-access-reason-badge").innerText()).includes("仓库所有者/管理员"),
       "Repo owner overlay must bypass raised min_role and show owner/admin reason"
     );
     const ownerReposNow = await api(siteOwner.token, "GET", "/v1/repos");
@@ -1117,7 +1166,7 @@ async function run() {
 
     // Step 3: blacklist the whitelisted guest. 黑名单 > 白名单: repo becomes hidden
     // from 首页, empty state appears, API list/detail/effective repos all deny.
-    await ownerPage.getByTestId("nav-my-repos").click();
+    await navigate(ownerPage, "nav-my-repos");
     await ownerPage.getByTestId("panel-my-repos").waitFor();
     await ownerPage.getByTestId("my-repo-item").filter({ hasText: "org/step3-demo" }).click();
     await ownerPage.getByTestId("allowlist-tab-blacklist").click();
@@ -1127,7 +1176,7 @@ async function run() {
     await ownerPage.getByTestId("allowlist-entry-row").filter({ hasText: "@e2e_guest_zero" }).waitFor();
     await refresh(guestPage);
     await guestPage.getByTestId("home-empty-state").waitFor();
-    assert.equal(await guestPage.getByTestId("home-repo-card").count(), 0, "Blacklisted guest must not see repo card");
+    assert.equal(await guestPage.locator('[data-testid^="sidebar-repo-"]').count(), 0, "Blacklisted guest must not see repo card");
     guestReposNow = await api(guestUser.token, "GET", "/v1/repos");
     assert.deepEqual(guestReposNow.data.repos, []);
     assert.equal(guestReposNow.data.emptyState.show, true);
@@ -1138,12 +1187,12 @@ async function run() {
     await ownerPage.getByTestId("allowlist-entry-row").filter({ hasText: "@e2e_guest_zero" }).getByTestId("allowlist-remove-btn").click();
     await ownerPage.getByText(`已从黑名单移除 GitHub ID ${guestUser.githubId}`).waitFor();
     await refresh(guestPage);
-    await guestPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
-    assert.ok((await guestPage.getByTestId("home-repo-card").innerText()).includes("白名单授权"));
+    await openRepo(guestPage, "org/step3-demo");
+    assert.ok((await guestPage.getByTestId("repo-access-reason-badge").innerText()).includes("白名单授权"));
 
     // Step 4: 黑名单 > 最低角色层级. Lower min_role back to user, blacklist the
     // regular user: denied despite role rank; removing blacklist restores access.
-    await ownerPage.getByTestId("repo-min-role-select").selectOption("user");
+    await selectOption(ownerPage, ownerPage.getByTestId("repo-min-role-select"), "普通用户及以上");
     await ownerPage.getByTestId("save-repo-policy-btn").click();
     await ownerPage.getByText(/已更新最低角色层级为「普通用户及以上」/).waitFor();
     await ownerPage.getByTestId("allowlist-tab-blacklist").click();
@@ -1153,9 +1202,9 @@ async function run() {
     await ownerPage.getByTestId("allowlist-entry-row").filter({ hasText: "@e2e_hub_user" }).waitFor();
     await refresh(userPage);
     await userPage.getByTestId("panel-home").waitFor();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/user-demo" }).waitFor();
+    await openRepo(userPage, "org/user-demo");
     assert.equal(
-      await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).count(),
+      await userPage.getByTestId("sidebar-repo-org/step3-demo").count(),
       0,
       "Blacklisted user must not see repo even though min_role=user is satisfied"
     );
@@ -1165,8 +1214,8 @@ async function run() {
     await ownerPage.getByTestId("allowlist-entry-row").filter({ hasText: "@e2e_hub_user" }).getByTestId("allowlist-remove-btn").click();
     await ownerPage.getByText(`已从黑名单移除 GitHub ID ${regularUser.githubId}`).waitFor();
     await refresh(userPage);
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
-    assert.equal(await userPage.getByTestId("home-repo-card").count(), 2);
+    await openRepo(userPage, "org/step3-demo");
+    assert.equal(await userPage.locator('[data-testid^="sidebar-repo-"]').count(), 2);
 
     // Step 5: project repo admin overlay: regular user is added as project admin,
     // then blacklisted while min_role=owner; overlay keeps access + management.
@@ -1174,7 +1223,7 @@ async function run() {
     await ownerPage.getByTestId("allowlist-github-id-input").fill(String(regularUser.githubId));
     await ownerPage.getByTestId("allowlist-add-btn").click();
     await ownerPage.getByText(`已将 GitHub ID ${regularUser.githubId} 加入黑名单`).waitFor();
-    await ownerPage.getByTestId("repo-min-role-select").selectOption("owner");
+    await selectOption(ownerPage, ownerPage.getByTestId("repo-min-role-select"), "仅站长");
     await ownerPage.getByTestId("save-repo-policy-btn").click();
     await ownerPage.getByText(/已更新最低角色层级为「仅站长」/).waitFor();
     const memberAdded = await mock(
@@ -1185,9 +1234,9 @@ async function run() {
     assert.equal(memberAdded.ok, true, "Project admin overlay should be assignable by repo owner");
     await refresh(userPage);
     await userPage.getByTestId("panel-home").waitFor();
-    await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(userPage, "org/step3-demo");
     assert.ok(
-      (await userPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).innerText()).includes("仓库所有者/管理员"),
+      (await userPage.getByTestId("repo-access-reason-badge").innerText()).includes("仓库所有者/管理员"),
       "Repo admin overlay must bypass blacklist + min_role and show owner/admin reason"
     );
     const userReposAdminOverlay = await api(regularUser.token, "GET", "/v1/repos");
@@ -1207,16 +1256,16 @@ async function run() {
     await ownerPage.getByText(`已将 GitHub ID ${siteOwner.githubId} 加入黑名单`).waitFor();
     await refresh(ownerPage);
     await ownerPage.getByTestId("panel-home").waitFor();
-    await ownerPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(ownerPage, "org/step3-demo");
     assert.ok(
-      (await ownerPage.getByTestId("home-repo-card").innerText()).includes("仓库所有者/管理员"),
+      (await ownerPage.getByTestId("repo-access-reason-badge").innerText()).includes("仓库所有者/管理员"),
       "Repo owner overlay must bypass blacklist"
     );
     const ownerDetailOverlay = await api(siteOwner.token, "GET", `/v1/repos/${step3ProjectId}`);
     assert.equal(ownerDetailOverlay.status, 200);
     assert.equal(ownerDetailOverlay.data.hubAccess.allowed, true);
     assert.equal(ownerDetailOverlay.data.hubAccess.reason, "REPO_OWNER_OR_ADMIN");
-    await ownerPage.getByTestId("nav-my-repos").click();
+    await navigate(ownerPage, "nav-my-repos");
     await ownerPage.getByTestId("panel-my-repos").waitFor();
     await ownerPage.getByTestId("my-repo-item").filter({ hasText: "org/step3-demo" }).click();
     await ownerPage.getByTestId("repo-policy-editor").getByText("org/step3-demo").first().waitFor();
@@ -1229,12 +1278,12 @@ async function run() {
     await ownerPage.getByText(`已从黑名单移除 GitHub ID ${siteOwner.githubId}`).waitFor();
     await ownerPage.getByTestId("allowlist-entry-row").filter({ hasText: "@e2e_hub_user" }).getByTestId("allowlist-remove-btn").click();
     await ownerPage.getByText(`已从黑名单移除 GitHub ID ${regularUser.githubId}`).waitFor();
-    await ownerPage.getByTestId("repo-min-role-select").selectOption("user");
+    await selectOption(ownerPage, ownerPage.getByTestId("repo-min-role-select"), "普通用户及以上");
     await ownerPage.getByTestId("save-repo-policy-btn").click();
     await ownerPage.getByText(/已更新最低角色层级为「普通用户及以上」/).waitFor();
 
     // 8b-vi. Owner-only 站点管理 surface, unique non-demotable owner, transfer.
-    await ownerPage.getByTestId("nav-site-admin").click();
+    await navigate(ownerPage, "nav-site-admin");
     await ownerPage.getByTestId("panel-site-admin").waitFor();
     await ownerPage.getByTestId("site-tab-owner").click();
     await ownerPage.getByTestId("ownership-transfer-card").waitFor();
@@ -1252,9 +1301,7 @@ async function run() {
     for (const label of ["访客", "普通用户", "中枢管理员", "站长"]) {
       assert.ok(ownerUsersText.includes(label), `Expected role label ${label} in 用户管理`);
     }
-    const ownerRoleOptions = await ownerPage
-      .locator('[data-testid="site-user-role-select"] option')
-      .evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]);
+    const ownerRoleOptions = await roleChoices(ownerPage);
     assert.deepEqual(ownerRoleOptions.sort(), ["中枢管理员", "普通用户", "访客"].sort());
     // Owner-only API guards: even the owner cannot demote, disable, or delete the owner.
     await expectApiError(
@@ -1304,7 +1351,7 @@ async function run() {
     // light/dark, zero horizontal overflow.
     await ownerPage.setViewportSize({ width: 375, height: 812 });
     for (const panelNav of ["nav-home", "nav-usage", "nav-my-repos", "nav-site-admin"]) {
-      await ownerPage.getByTestId(panelNav).click();
+      await navigate(ownerPage, panelNav);
       if (panelNav === "nav-my-repos") {
         await ownerPage.getByTestId("panel-my-repos").waitFor();
         await ownerPage.getByTestId("my-repo-item").filter({ hasText: "org/step3-demo" }).click();
@@ -1331,10 +1378,11 @@ async function run() {
     await ownerPage.setViewportSize({ width: 1280, height: 860 });
     await ownerPage.getByTestId("site-tab-owner").click();
     await ownerPage.getByTestId("ownership-transfer-card").waitFor();
+    await matrix(ownerPage, "system");
     // Ownership transfer: owner -> transferTarget; old owner becomes hub_admin and
     // loses owner-only tab; unique owner invariant holds; transfer back restores.
-    const transferSelect = ownerPage.getByTestId("ownership-transfer-card").locator("select");
-    await transferSelect.selectOption(transferTarget.userId);
+    const transferSelect = ownerPage.getByTestId("ownership-transfer-card").getByLabel("选择接收站长的账号");
+    await selectOption(ownerPage, transferSelect, transferTarget.username);
     await ownerPage.getByRole("button", { name: "确认转让站长", exact: true }).click();
     await ownerPage.getByText(`已将站长身份转让给 @e2e_transfer_target。`).waitFor();
     await ownerPage.getByTestId("site-tab-owner").waitFor({ state: "detached", timeout: 8000 });
@@ -1375,7 +1423,7 @@ async function run() {
     await refresh(ownerPage);
     await ownerPage.getByTestId("panel-home").waitFor();
     await ownerPage.getByTestId("hub-role-badge").filter({ hasText: "站长" }).waitFor();
-    await ownerPage.getByTestId("nav-site-admin").click();
+    await navigate(ownerPage, "nav-site-admin");
     await ownerPage.getByTestId("panel-site-admin").waitFor();
     await ownerPage.getByTestId("site-tab-owner").waitFor();
 
@@ -1385,7 +1433,7 @@ async function run() {
     hub._testing.setHubMode("approval", false);
     await refresh(guestPage);
     await guestPage.getByTestId("panel-home").waitFor();
-    await guestPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(guestPage, "org/step3-demo");
     assert.equal(
       await guestPage.getByTestId("access-mode-onboarding").count(),
       0,
@@ -1422,6 +1470,7 @@ async function run() {
     const onboardSession = await sessionOf(onboardOwner.token);
     assert.equal(onboardSession.onboarding.required, true);
     assert.equal(onboardSession.capabilities.canCompleteOnboarding, true);
+    await matrix(onboardPage, "onboarding");
     await onboardPage.getByTestId("access-mode-option-private").click();
     await onboardPage.getByTestId("access-mode-onboarding-submit").click();
     await onboardPage.getByTestId("panel-home").waitFor();
@@ -1431,7 +1480,7 @@ async function run() {
     for (const navId of ["nav-home", "nav-usage", "nav-my-repos", "nav-site-admin"]) {
       await onboardPage.getByTestId(navId).waitFor();
     }
-    await onboardPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(onboardPage, "org/step3-demo");
     await expectApiError(
       onboardOwner.token,
       "POST",
@@ -1450,7 +1499,7 @@ async function run() {
     hub._testing.setHubMode("approval", true);
     await refresh(guestPage);
     await guestPage.getByTestId("panel-home").waitFor();
-    await guestPage.getByTestId("home-repo-card").filter({ hasText: "org/step3-demo" }).waitFor();
+    await openRepo(guestPage, "org/step3-demo");
     await guestPage.getByTestId("hub-mode-badge").filter({ hasText: "审批模式" }).waitFor();
     await userCtx.context.close();
     await adminCtx.context.close();
@@ -1504,6 +1553,7 @@ async function run() {
     await setupPage.getByLabel(/安装口令/).fill("e2e-setup-token");
     await setupPage.getByRole("button", { name: "验证并继续", exact: true }).click();
     await setupPage.getByRole("heading", { name: "注册 GitHub 应用" }).waitFor();
+    await matrix(setupPage, "setup-app");
     const setupPrev = setupPage.getByTestId("setup-prev-btn");
     await setupPrev.waitFor();
     assert.equal((await setupPrev.innerText()).trim(), "上一步");
@@ -1586,6 +1636,6 @@ async function run() {
 }
 
 run().catch((err) => {
-  console.error("✗ E2E failed:", err);
+  console.error("✗ E2E failed:", err.name, err.stack?.match(/e2e[.]mjs:[0-9:]+/g));
   process.exit(1);
 });
