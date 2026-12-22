@@ -27,7 +27,7 @@ import {
   warnLine,
   type CliContext,
 } from "./context.ts";
-import { ApiError, CliError, NetworkError, UsageError, exitCodeOf, messageOf, codeOf } from "./errors.ts";
+import { ApiError, CliError, EXIT_CONFLICT, NetworkError, UsageError, exitCodeOf, messageOf, codeOf } from "./errors.ts";
 import {
   changedFilesForCommit,
   changedFilesForRange,
@@ -939,6 +939,7 @@ async function cmdTask(ctx: CliContext, opts: OptMap, args: string[]): Promise<n
   }
 
   if (sub === "conflicts") {
+    if (rest.length) throw new UsageError("conflicts accepts only options");
     const session = selectLocalSession(ctx, opts);
     const projectId = sessionProjectId(ctx, session);
     const taskId = resolveTaskIdForSession(ctx, opts, session);
@@ -946,6 +947,11 @@ async function cmdTask(ctx: CliContext, opts: OptMap, args: string[]): Promise<n
     const input: Request<"check_conflicts"> = { projectId, taskId };
     if (scopes !== undefined) input.scopes = scopes;
     const result = await callSessionCredential(ctx, session, "check_conflicts", input);
+    if (singleBoolean(opts, "quiet")) {
+      if (!result.conflicts.length) return 0;
+      warnLine(ctx, `${result.conflicts.length} conflict(s); run tongqi conflicts for details`);
+      return EXIT_CONFLICT;
+    }
     emitResult(
       ctx,
       result,
@@ -956,7 +962,7 @@ async function cmdTask(ctx: CliContext, opts: OptMap, args: string[]): Promise<n
               sanitizeForTerminal(`${conflict.level}: ${conflict.scope.repo}/${conflict.scope.path} vs ${conflict.otherTaskId} (${conflict.otherScope.repo}/${conflict.otherScope.path})`),
           ),
     );
-    return 0;
+    return singleBoolean(opts, "check") && result.conflicts.length ? EXIT_CONFLICT : 0;
   }
 
   if (sub === "deps") {
@@ -1465,6 +1471,8 @@ export async function dispatchCommand(
       return await cmdRecover(ctx);
     case "doctor":
       return await cmdDoctor(ctx);
+    case "conflicts":
+      return await cmdTask(ctx, opts, ["conflicts", ...args]);
     case "task":
       return await cmdTask(ctx, opts, args);
     case "hooks":

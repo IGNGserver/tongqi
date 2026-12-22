@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { renderHookScript } from "../../apps/cli/src/hooks.ts";
 import { output as outputSchemas } from "../../packages/protocol/v1.ts";
 import {
   git,
@@ -30,6 +31,10 @@ test("real Git hooks heartbeat first, report cumulative actual scopes, and retry
   const hub = await startHub();
   t.after(() => hub.close());
   const ob = await onboard(hub, repo);
+  const before = hub.requests.length;
+  const idle = await runCli(["hook", "post-merge"], { cwd: repo });
+  assert.equal(idle.code, 0);
+  assert.deepEqual(hub.requests.slice(before).map((item) => item.op), ["heartbeat"]);
   const baseSha = git(repo, ["rev-parse", "HEAD"]);
   const branch = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const started = outputSchemas.start_task.parse(
@@ -222,4 +227,29 @@ test("custom hook directory stays untouched even with force", async (t) => {
     assert.equal(JSON.parse(result.stderr).error.code, "HOOK_PATH");
     assert.equal(existsSync(join(shared, "post-commit")), false);
   }
+});
+
+test("managed hooks prefer PATH and preserve quoted arguments and checkout paths on fallback", async (t) => {
+  const { repo, cleanup } = initTempRepo();
+  t.after(cleanup);
+  const entry = writeRepoFile(repo, "cli's path.mjs", "console.log(JSON.stringify(process.argv.slice(2)))");
+  const script = renderHookScript("post-checkout", entry);
+  assert.match(script, /^# tongqi-managed-hook v1/m);
+  const args = ["old ref", "new'ref", "1"];
+  const run = () => spawnSync("/bin/sh", ["-c", script, "hook", ...args], {
+    cwd: repo, env: { PATH: repo }, encoding: "utf8",
+  });
+  const fallback = run();
+  assert.equal(fallback.status, 0);
+  assert.deepEqual(JSON.parse(fallback.stdout), ["hook", "post-checkout", ...args]);
+  const shim = writeRepoFile(repo, "tongqi", '#!/bin/sh\nprintf "%s\\n" installed "$@"\n');
+  chmodSync(shim, 0o755);
+  const installed = run();
+  assert.equal(installed.status, 0);
+  assert.deepEqual(installed.stdout.trim().split("\n"), ["installed", "hook", "post-checkout", ...args]);
+  const rendered = await runJson(["integration", "render", "opencode"], {
+    cwd: repo, env: { PATH: repo + ":/usr/bin:/bin", TONGQI_STATE_DIR: join(repo, ".git/tongqi") },
+  });
+  const { snippet } = rendered.json as { snippet: string };
+  assert.deepEqual(JSON.parse(snippet).mcp.tongqi.command, ["env", "tongqi", "mcp"]);
 });

@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { ApiError, CliError } from "./errors.ts";
+import { ApiError, CliError, UsageError } from "./errors.ts";
 import {
   assertCredentialBaseUrl,
   deleteSessionCredential,
@@ -14,6 +14,10 @@ export interface McpProxyOptions {
   output?: NodeJS.WritableStream;
   errorOutput?: NodeJS.WritableStream;
   timeoutMs?: number;
+}
+
+interface DirectMcpContext extends Pick<CliContext, "baseUrl" | "env" | "fetchImpl"> {
+  tokenSource: "stdin" | { env: string };
 }
 
 interface JsonRpcRequest {
@@ -35,12 +39,12 @@ function writeLine(output: NodeJS.WritableStream, line: string): Promise<void> {
   });
 }
 
-function rpcError(id: unknown, code: number, message: string): string {
-  return JSON.stringify({
+function rpcError(id: unknown, code: number, message: string) {
+  return {
     jsonrpc: "2.0",
     id: id === undefined ? null : id,
     error: { code, message },
-  });
+  };
 }
 
 function extractFailure(status: number) {
@@ -103,15 +107,29 @@ function trackTask(
   }
 }
 
-/**
- * Stdio <-> Hub /mcp JSON-RPC bridge. Each line on stdin is forwarded as-is to
- * POST /mcp with the selected session's own bearer credential. It deliberately
- * has no tool implementations, no prompt injection, and never logs the token.
- */
-export async function runMcpProxy(ctx: CliContext, options: McpProxyOptions = {}): Promise<number> {
-  const input = options.input ?? process.stdin;
-  const output = options.output ?? process.stdout;
-  const errorOutput = options.errorOutput ?? process.stderr;
+function directToken(value: string | undefined): string {
+  const token = value?.trim();
+  if (!token || !/^[A-Za-z0-9._~+/-]+=*$/u.test(token))
+    throw new UsageError("expected a non-empty MCP bearer token from the selected source");
+  return token;
+}
+
+// packages/mcp/http.ts defines these codes. Never use Hub-provided text in diagnostics.
+function recoveryHint(code: number): string {
+  switch (code) {
+    case -32001: return "token revoked";
+    case -32002: return "token expired";
+    case -32010: return "account disabled; contact the Hub administrator";
+    case -32020: return "repository unavailable; check the repository binding and project";
+    case -32030: return "access revoked; check the token scope and repository allowlist";
+    case -32031: return "repository access blocked; ask the owner to review the blocklist";
+    case -32032: return "insufficient role; ask an administrator to review your Hub role";
+    case -32040: return "session required; open or renew a project session and pass params.auth.sessionToken";
+    default: return "check the MCP token scope, project access and active session";
+  }
+}
+
+function proxySession(ctx: CliContext): SessionCredential {
   if (!ctx.sessionOption && !ctx.env.TONGQI_SESSION && listSessionCredentials(ctx.stateDir).length > 1)
     throw new CliError("SESSION_REQUIRED", "pin the MCP session with --session or TONGQI_SESSION", 1);
   const credential: SessionCredential = selectSessionCredential(ctx.stateDir, {
@@ -122,7 +140,21 @@ export async function runMcpProxy(ctx: CliContext, options: McpProxyOptions = {}
   const project = ctx.projectOption ?? ctx.env.TONGQI_PROJECT;
   if (project && project !== credential.projectId)
     throw new CliError("PROJECT_MISMATCH", "session belongs to a different project", 1);
-  const sessionId = credential.sessionId;
+  return credential;
+}
+
+/** One reader owns stdin throughout, including any requests buffered with the token line. */
+export async function runMcpProxy(ctx: CliContext | DirectMcpContext, options: McpProxyOptions = {}): Promise<number> {
+  const input = options.input ?? process.stdin;
+  const output = options.output ?? process.stdout;
+  const errorOutput = options.errorOutput ?? process.stderr;
+  const session = "tokenSource" in ctx ? undefined : { ctx, credential: proxySession(ctx) };
+  let token = session?.credential.token;
+  if ("tokenSource" in ctx && ctx.tokenSource !== "stdin") {
+    const name = ctx.tokenSource.env;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) throw new UsageError("--token-env requires a variable name");
+    token = directToken(ctx.env[name]);
+  }
   const timeoutMs =
     options.timeoutMs ??
     (Number.isFinite(Number(process.env.TONGQI_MCP_TIMEOUT_MS)) && Number(process.env.TONGQI_MCP_TIMEOUT_MS) > 0
@@ -130,30 +162,49 @@ export async function runMcpProxy(ctx: CliContext, options: McpProxyOptions = {}
       : 60_000);
   const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
   const lines = createInterface({ input, crlfDelay: Infinity, terminal: false });
-  let fatalExit: number | undefined;
 
   const logStderr = (message: string): void => {
     errorOutput.write(`tongqi mcp: ${message}\n`);
   };
 
+  const rejectCredential = (): string => {
+    if (!session) return "replace the MCP token and restart the bridge";
+    const removed = deleteSessionCredential(session.ctx.stateDir, session.credential.sessionId);
+    return (removed ? "local credential discarded" : "could not discard local credential") +
+      "; sign in again and run tongqi session open";
+  };
+
   for await (const rawLine of lines) {
-    if (fatalExit !== undefined) break;
+    if (token === undefined) {
+      token = directToken(rawLine);
+      continue;
+    }
     const line = rawLine.trim();
     if (line.length === 0) continue;
 
+    // A faulty Hub may echo credentials in a message, data field or request id.
+    const bearer = token;
+    let sessionToken: string | undefined;
+    const reply = (value: unknown) => writeLine(output, JSON.stringify(value, (_key, field: unknown) => {
+      if (typeof field !== "string") return field;
+      const safe = field.replaceAll(bearer, "[redacted]");
+      return sessionToken ? safe.replaceAll(sessionToken, "[redacted]") : safe;
+    }));
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
     } catch {
-      await writeLine(output, rpcError(null, -32700, "Parse error"));
+      await reply(rpcError(null, -32700, "Parse error"));
       continue;
     }
     if (!isRecord(parsed) || typeof parsed.method !== "string" || parsed.jsonrpc !== "2.0") {
       const id = isRecord(parsed) && "id" in parsed ? parsed.id : null;
-      await writeLine(output, rpcError(id, -32600, "Invalid JSON-RPC request"));
+      await reply(rpcError(id, -32600, "Invalid JSON-RPC request"));
       continue;
     }
     const message = parsed as unknown as JsonRpcRequest;
+    if (isRecord(message.params) && isRecord(message.params.auth) && typeof message.params.auth.sessionToken === "string")
+      sessionToken = message.params.auth.sessionToken;
     const hasId = Object.prototype.hasOwnProperty.call(parsed, "id");
     const id = message.id;
 
@@ -168,7 +219,7 @@ export async function runMcpProxy(ctx: CliContext, options: McpProxyOptions = {}
         headers: {
           "content-type": "application/json",
           accept: "application/json",
-          authorization: `Bearer ${credential.token}`,
+          authorization: `Bearer ${token}`,
         },
         body: line,
         signal: controller.signal,
@@ -177,7 +228,7 @@ export async function runMcpProxy(ctx: CliContext, options: McpProxyOptions = {}
     } catch (error) {
       clearTimeout(timer);
       const messageText = `Tongqi Hub unreachable: ${describeFetchError(error)}`;
-      if (hasId) await writeLine(output, rpcError(id, -32000, messageText));
+      if (hasId) await reply(rpcError(id, -32000, messageText));
       else logStderr(`MCP notification failed: ${messageText}`);
       continue;
     }
@@ -186,61 +237,62 @@ export async function runMcpProxy(ctx: CliContext, options: McpProxyOptions = {}
     if (response.status === 401 || response.status === 403) {
       const failure = extractFailure(response.status);
       if (response.status === 401) {
-        deleteSessionCredential(ctx.stateDir, sessionId);
-        logStderr(
-          `session ${sessionId} rejected with UNAUTHENTICATED (${failure.message}); local credential discarded`,
-        );
-        if (hasId) {
-          await writeLine(
-            output,
-            rpcError(id, -32001, `UNAUTHENTICATED: ${failure.message}; local session credential discarded`),
-          );
-        }
-        fatalExit = 3;
-        break;
+        const messageText = `UNAUTHENTICATED: HTTP 401; ${rejectCredential()}`;
+        logStderr(messageText);
+        if (hasId) await reply(rpcError(id, -32001, messageText));
+        return 3;
       }
       const messageText = `${failure.code}: ${failure.message}`;
-      if (hasId) await writeLine(output, rpcError(id, -32003, messageText));
-      else logStderr(`MCP notification rejected: ${messageText}`);
+      logStderr(`${messageText}; check project access and token scope`);
+      if (hasId) await reply(rpcError(id, -32003, messageText));
       continue;
     }
 
     if (response.status < 200 || response.status >= 300) {
       const failure = extractFailure(response.status);
       const messageText = `${failure.code}: ${failure.message}`;
-      if (hasId) await writeLine(output, rpcError(id, -32000, messageText));
+      if (hasId) await reply(rpcError(id, -32000, messageText));
       else logStderr(`MCP notification failed: ${messageText}`);
       continue;
     }
 
-    if (!hasId) {
-      // JSON-RPC notifications (for example notifications/initialized) expect no response.
-      continue;
-    }
     if (bodyText.trim().length === 0) {
-      await writeLine(output, rpcError(id, -32603, "Tongqi Hub returned an empty response"));
+      if (hasId) await reply(rpcError(id, -32603, "Tongqi Hub returned an empty response"));
       continue;
     }
     let responseObject: unknown;
     try {
       responseObject = JSON.parse(bodyText);
     } catch {
-      await writeLine(output, rpcError(id, -32603, "Tongqi Hub returned invalid JSON"));
+      if (hasId) await reply(rpcError(id, -32603, "Tongqi Hub returned invalid JSON"));
       continue;
     }
-    if (!isRecord(responseObject)) {
-      await writeLine(output, rpcError(id, -32603, "Tongqi Hub returned a non-object JSON-RPC response"));
+    const responses = Array.isArray(responseObject) ? responseObject : [responseObject];
+    if (!responses.length || !responses.every(isRecord)) {
+      if (hasId) await reply(rpcError(id, -32603, "Tongqi Hub returned an invalid JSON-RPC response"));
       continue;
     }
-    try {
-      trackTask(ctx, credential, message, responseObject);
-    } catch {
-      logStderr("could not update the local task for Git hooks; run tongqi recover");
+    let rejection: string | undefined;
+    for (const item of responses) {
+      const code = isRecord(item.error) ? item.error.code : undefined;
+      if (typeof code !== "number" || !Number.isInteger(code) || code < -32040 || code > -32001) continue;
+      const fatal = code === -32001 || code === -32002;
+      if (fatal) rejection ??= rejectCredential();
+      logStderr(`JSON-RPC ${code}: ${recoveryHint(code)}${fatal ? "; " + rejection : ""}`);
     }
-    await writeLine(output, JSON.stringify(responseObject));
+    if (!rejection && hasId && session && isRecord(responseObject) && !responseObject.error) {
+      try {
+        trackTask(session.ctx, session.credential, message, responseObject);
+      } catch {
+        logStderr("could not update the local task for Git hooks; run tongqi recover");
+      }
+    }
+    if (hasId) await reply(responseObject);
+    if (rejection) return 3;
   }
 
-  return fatalExit ?? 0;
+  if (token === undefined) throw new UsageError("--token-stdin requires a token on the first line");
+  return 0;
 }
 
 export function isMcpAuthError(error: unknown): boolean {

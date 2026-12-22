@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { CliContext } from "./context.ts";
@@ -71,6 +72,10 @@ function renderInput(ctx: CliContext, explicitSessionId?: string): {
     }
     sessionId = credential.sessionId;
   }
+  // The adapters take a command and a fixed first argument. Use env to resolve
+  // tongqi at launch without embedding the install prefix in a shared snippet.
+  const installed = process.platform !== "win32" &&
+    spawnSync("sh", ["-c", "command -v tongqi"], { env: { PATH: ctx.env.PATH }, stdio: "ignore" }).status === 0;
   const input: {
     cliEntry: string;
     nodePath: string;
@@ -78,8 +83,8 @@ function renderInput(ctx: CliContext, explicitSessionId?: string): {
     baseUrl: string;
     sessionId?: string;
   } = {
-    cliEntry: cliEntryPath(),
-    nodePath: process.execPath,
+    cliEntry: installed ? "tongqi" : cliEntryPath(),
+    nodePath: installed ? "env" : process.execPath,
     stateDir: ctx.stateDir,
     baseUrl: ctx.baseUrl,
   };

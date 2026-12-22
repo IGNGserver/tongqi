@@ -1,5 +1,9 @@
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { buildContext, type CliIo, type GlobalOptions } from "./context.ts";
+import { findGitDir } from "./git.ts";
+import { runMcpProxy } from "./mcp.ts";
+import { loadConfig, resolveBaseUrl, stateDirFromEnv } from "./state.ts";
 import { dispatchCommand } from "./commands.ts";
 import { CliError, UsageError, codeOf, exitCodeOf, messageOf } from "./errors.ts";
 
@@ -14,6 +18,10 @@ export const OPTION_SPECS = {
   session: { type: "string" },
   project: { type: "string" },
   username: { type: "string" },
+  "token-env": { type: "string" },
+  "token-stdin": { type: "boolean" },
+  quiet: { type: "boolean" },
+  check: { type: "boolean" },
   "code-stdin": { type: "boolean" },
   device: { type: "string" },
   harness: { type: "string" },
@@ -106,7 +114,8 @@ TASKS
   tongqi task handoff --note <text> [--to <sessionId>] [--task <taskId>]
   tongqi task scope --source planned|actual (--scope <kind:repo:path>... | --scopes-file <f> | --from-git [--base <ref>|--range <a..b>] [--repo <owner/repo>] [--include-worktree])
   tongqi task progress --progress <active|testing|blocked|review> --note <text> [--binding ...] [--task <id>]
-  tongqi task conflicts [--scope ...] [--task <id>]
+  tongqi [task] conflicts [--scope ...] [--task <id>] [--quiet | --check]
+    --check exits 6 on conflicts; --quiet also suppresses output when clean
   tongqi task deps <taskId>... | --clear [--task <currentTaskId>]
   tongqi task contract --key <k> --before <t> --after <t> --compatibility <t> --example <t> --evidence <t> --expected-version <n> [--task <id>]
   tongqi task message [--kind <fyi|ask|reply|decision>] (--text <t> | --text-file <file|->) [--to <sessionId>] [--task <id|current>] [--reply-to <messageId>]
@@ -121,6 +130,8 @@ GIT HOOKS
 
 HARNESS INTEGRATION
   tongqi mcp [--session <id>]       Stdio JSON-RPC 2.0 <-> Hub POST /mcp bridge for one session
+  tongqi mcp (--token-env <VAR> | --token-stdin) [--url <url>]
+    Use a scoped MCP token from a named variable or the first stdin line, then JSON-RPC
   tongqi integration list           Capability matrix for Codex, DSH, OpenCode
   tongqi integration render <codex|dsh|opencode> [--session <id>]
   tongqi integration instructions   Shared project/harness instructions (pull-only, untrusted messages)
@@ -186,6 +197,9 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
         strict: true,
       });
     } catch (error) {
+      // parseArgs diagnostics can include the offending argument.
+      if (prefixArgs.includes("mcp") || prefixArgs.some((arg) => arg.startsWith("--token")))
+        throw new UsageError("invalid options; use mcp --token-env <VAR> or --token-stdin");
       throw new UsageError(error instanceof Error ? error.message : String(error));
     }
     const values = parsed.values as Record<string, string | boolean | Array<string | boolean> | undefined>;
@@ -224,6 +238,32 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
     if (stateDir !== undefined) global.stateDir = stateDir;
     if (session !== undefined) global.session = session;
     if (project !== undefined) global.project = project;
+    const tokenEnv = stringValue(values["token-env"]);
+    const tokenStdin = parseBooleanValue(values["token-stdin"]);
+    if (command === "mcp" && positionals.length !== 1)
+      throw new UsageError("mcp takes no positional arguments");
+    if (tokenEnv !== undefined || tokenStdin) {
+      if (command !== "mcp" || session !== undefined || (tokenEnv !== undefined && tokenStdin))
+        throw new UsageError("use mcp with exactly one of --session, --token-env or --token-stdin");
+      const env = options.env ?? process.env;
+      const cwd = options.cwd ?? process.cwd();
+      // Direct clients can start outside Git. Only consult local config for a missing URL.
+      let config;
+      if (url === undefined && env.TONGQI_URL === undefined) {
+        let dir = stateDir ?? env.TONGQI_STATE_DIR;
+        if (!dir) {
+          const gitDir = findGitDir(cwd, env);
+          if (gitDir) dir = join(gitDir, "tongqi");
+        }
+        if (dir) config = loadConfig(stateDirFromEnv(cwd, env, dir));
+      }
+      return await runMcpProxy({
+        baseUrl: resolveBaseUrl(url, env, config),
+        env,
+        fetchImpl: options.fetchImpl,
+        tokenSource: tokenEnv === undefined ? "stdin" : { env: tokenEnv },
+      });
+    }
     const ctx = buildContext({
       cwd: options.cwd,
       env: options.env,

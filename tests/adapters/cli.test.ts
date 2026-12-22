@@ -127,6 +127,13 @@ test("onboarding, private per-session credentials, and the full task protocol fl
   const conflictsResult = await runJson(["task", "conflicts"], { cwd: repo });
   assert.deepEqual(outputSchemas.check_conflicts.parse(conflictsResult.json).conflicts, []);
 
+  const before = hub.requests.length;
+  assert.deepEqual(await runCli(["conflicts", "--quiet"], { cwd: repo }), { code: 0, stdout: "", stderr: "" });
+  assert.deepEqual(hub.requests.slice(before).map((item) => item.op), ["check_conflicts"]);
+  const clean = await runCli(["task", "conflicts", "--check"], { cwd: repo });
+  assert.equal(clean.code, 0);
+  assert.match(clean.stdout, /no conflicts/);
+
   const depsResult = await runJson(["task", "deps", "--clear"], { cwd: repo });
   assert.deepEqual(outputSchemas.set_dependencies.parse(depsResult.json).task.dependsOn, []);
 
@@ -283,6 +290,17 @@ test("multiple sessions keep independent credentials, conflicts, and message thr
     (await runJson(["--session", session2Id, "task", "conflicts"], { cwd: repo })).json,
   );
   assert.equal(check.conflicts.length > 0, true);
+  const quiet = await runCli(["--session", session2Id, "task", "conflicts", "--quiet"], { cwd: repo });
+  assert.equal(quiet.code, 6);
+  assert.equal(quiet.stdout, "");
+  assert.match(quiet.stderr, /^tongqi: 1 conflict.*\n$/);
+  const detailed = await runCli(["--session", session2Id, "conflicts", "--check", "--json"], { cwd: repo });
+  assert.equal(detailed.code, 6);
+  assert.deepEqual(outputSchemas.check_conflicts.parse(JSON.parse(detailed.stdout)), check);
+  const missing = await runCli(["conflicts", "--quiet", "--task", "bad-id"], { cwd: repo });
+  assert.notEqual(missing.code, 0);
+  assert.equal(missing.stdout, "");
+  assert.ok(missing.stderr);
 
   const context1 = outputSchemas.get_context.parse(
     (await runJson(["--session", ob.sessionId, "context"], { cwd: repo })).json,
