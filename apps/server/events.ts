@@ -41,11 +41,11 @@ function forReader(message: Message, a: Actor) {
   return { ...message, needsReply: message.kind === "ask" && message.toSessionId === a.sessionId };
 }
 
-export async function inbox(db: DB, a: Actor) {
-  const rows = await db.rows<{ message: Message }>(
+export async function inbox(db: DB, a: Actor, includeMessages = true) {
+  const rows = includeMessages ? await db.rows<{ message: Message }>(
     `SELECT message FROM events WHERE ${visible} AND message IS NOT NULL ORDER BY seq DESC LIMIT 100`,
     ...audience(a),
-  );
+  ) : [];
   const answered = new Set(rows.map((r) => r.message.replyTo));
   const messages = rows.reverse().map(({ message }) => {
     const m = forReader(message, a);

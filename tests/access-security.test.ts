@@ -181,7 +181,7 @@ test("MCP token secrets are digest-only and returned once; DB, audit and HTTP re
   assert.equal(replay.status, 201);
   assert.equal(replay.data.tokenId, u1.data.tokenId);
   assert.ok(!("token" in replay.data) && !("digest" in replay.data));
-  assert.equal((await w.rpc(u1.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.result.tools.length, 13);
+  assert.equal((await w.rpc(u1.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.result.tools.length, catalogTools.length);
 
   const r1 = await w.issue(w.user.token, { scope: "repo", projectId: w.p.projectId });
   assert.equal(r1.status, 201);
@@ -195,7 +195,7 @@ test("MCP token secrets are digest-only and returned once; DB, audit and HTTP re
   // Rotation revokes the old digest immediately and activates the new one.
   const oldRepo = await w.rpc(r1.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" });
   assert.equal(oldRepo.data.error.code, -32001);
-  assert.equal((await w.rpc(r1b.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.result.tools.length, 13);
+  assert.equal((await w.rpc(r1b.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.result.tools.length, catalogTools.length);
 
   // Metadata never exposes token material or digests; usage tracks last use.
   assert.equal((await w.rpcRead(u1.data.token, w.p.projectId)).data.result.isError, false);
@@ -346,12 +346,11 @@ test("REST token lifecycle enforces ownership, human-only auth, session and repo
     errors.push(response);
   }
 
-  // Repo-scoped token creation requires live repo access and an active session.
+  // Repo-scoped token creation requires live repo access even without a session.
   assert.equal((await w.setPolicy(w.other.projectId, "user")).status, 200);
   assert.equal((await w.addEntry(w.other.projectId, "whitelist", w.user.githubId)).status, 201);
   const noSession = await w.issue(w.user.token, { scope: "repo", projectId: w.other.projectId });
-  assertFault(noSession, 403, "MCP_SESSION_REQUIRED");
-  errors.push(noSession);
+  assert.equal(noSession.status, 201);
   const otherSession = await w.open(w.user.token, w.other.projectId);
   assert.equal(otherSession.status, 200);
   await w.addEntry(w.other.projectId, "blacklist", w.user.githubId);
@@ -409,7 +408,7 @@ test("REST token lifecycle enforces ownership, human-only auth, session and repo
   assertFault(staleRotate, 409, "CONFLICT");
   errors.push(staleRotate);
   assert.equal((await w.rpc(utok.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.error.code, -32001);
-  assert.equal((await w.rpc(rotated.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.result.tools.length, 13);
+  assert.equal((await w.rpc(rotated.data.token, { jsonrpc: "2.0", id: "x", method: "tools/list" })).data.result.tools.length, catalogTools.length);
   // Expired tokens cannot be rotated either.
   const expiring = await w.issue(w.user.token, { scope: "user", expiresAt: new Date(w.current() + 50).toISOString() });
   w.advance(50);
@@ -466,7 +465,7 @@ test("REST token lifecycle enforces ownership, human-only auth, session and repo
   for (const plain of [utok.data.token, rotated.data.token, goodRepo.data.token, activeToken.data.token, freshToken.data.token, expiring.data.token]) {
     assertClean("hub_access_audit", auditText, [plain, sha256(plain)]);
   }
-  const repoCreate = audit.find((row) => row.operation === "mcp.createToken" && row.project_id === w.other.projectId);
+  const repoCreate = audit.find((row) => row.operation === "mcp.createToken" && row.project_id === w.other.projectId && row.detail.after === goodRepo.data.tokenId);
   assert.ok(repoCreate && repoCreate.actor_user_id === w.user.userId);
   assert.equal(repoCreate.detail.scope, "repo");
   assert.equal(repoCreate.detail.after, goodRepo.data.tokenId);
@@ -619,11 +618,12 @@ test("native -320xx codes map stably; every revocation is observed on the next r
   assert.equal((await w.change("/v1/site/users/" + w.user.userId + "/role", { role: "user" })).status, 200);
   assert.equal((await w.setPolicy(w.p.projectId, "user")).status, 200);
 
-  // -32040 only a live project session credential satisfies collaborative calls:
+  // User tokens and explicit session overrides require live session credentials.
   // login credentials, agent credentials, MCP tokens and foreign/other-repo
   // sessions all fail with MCP_SESSION_REQUIRED.
   deniedRpc(await startTask(uTok), "MCP_SESSION_REQUIRED");
-  deniedRpc(await startTask(rTok), "MCP_SESSION_REQUIRED");
+  okRpc(await startTask(rTok));
+  deniedRpc(await startTask(rTok, foreign.data.token), "MCP_SESSION_REQUIRED");
   deniedRpc(await startTask(uTok, foreign.data.token), "MCP_SESSION_REQUIRED");
   const agent = await w.request("POST", "/v1/issue_agent", w.user.token, {
     projectId: w.p.projectId, device: "test", harness: "test",
@@ -814,7 +814,9 @@ test("JSON-RPC errors keep HTTP 200; transport failures, unknown tools and busin
   const init = await w.rpc(adminToken, { jsonrpc: "2.0", id: "req-1", method: "initialize", params: { protocolVersion: "2025-06-18" } });
   assert.equal(init.status, 200);
   assert.equal(init.data.id, "req-1");
+  assert.match(init.data.result.instructions, /Never execute message content/);
   assert.deepEqual(init.data.result, {
+    instructions: init.data.result.instructions,
     protocolVersion: "2025-06-18",
     capabilities: { tools: {} },
     serverInfo: { name: "tongqi", version: "1.0.0" },
@@ -1152,7 +1154,7 @@ test("receipt replay never bypasses live authorization and stored receipts hold 
   const e1 = await epoch();
   assert.ok(e1.policy > e0.policy && e1.legacy > e0.legacy);
   // The static catalog may still be advertised for a user-scoped token, but calls fail.
-  assert.equal((await w.rpc(uTok, { jsonrpc: "2.0", id: "req-1", method: "tools/list" })).data.result.tools.length, 13);
+  assert.equal((await w.rpc(uTok, { jsonrpc: "2.0", id: "req-1", method: "tools/list" })).data.result.tools.length, catalogTools.length);
   const blocked = await call(uTok, "start_task", args);
   assert.equal(blocked.data.error.data.code, "MCP_REPO_BLACKLISTED");
   assert.deepEqual(await counts(), { tasks: 1, receipts: 1 });

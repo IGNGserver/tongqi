@@ -29,31 +29,52 @@ async function board(db: DB, a: Actor) {
   return { sessions: people, tasks, repos };
 }
 
-export async function context(db: DB, a: Actor): Promise<Context> {
+export async function context(db: DB, a: Actor, { include, since }: Request<"get_context">): Promise<Context> {
   const { projectId, name, role, userId, sessionId } = a;
-  const data = await board(db, a);
-  const members = await db.rows<Context["members"][number]>(
+  const wants = (section: NonNullable<typeof include>[number]) => !include || include.includes(section);
+  const cutoff = since === undefined ? -Infinity : Date.parse(since);
+  const data = wants("tasks") || wants("conflicts") || wants("repos")
+    ? await board(db, a)
+    : { tasks: [], repos: [], sessions: wants("sessions") ? await sessions(db, a) : [] };
+  let tasks = wants("tasks") ? data.tasks : [];
+  if (since && tasks.length) {
+    // Tasks have no updated_at. Use retained task edits only, never private
+    // message activity. Compute leases, blockers and conflicts on the full board.
+    const edits = await db.rows<{ subject: string }>(
+      `SELECT DISTINCT subject FROM events WHERE project_id=? AND sent_at>?
+       AND operation IN ('start_task','claim_task','handoff_task','update_scope',
+         'report_progress','set_dependencies','finish_task','record_merge')`,
+      projectId, cutoff,
+    );
+    const changed = new Set(edits.map(e => e.subject));
+    tasks = tasks.filter(task => changed.has(task.taskId));
+  }
+  const members = wants("members") ? await db.rows<Context["members"][number]>(
     "SELECT u.user_id userId,u.login username,m.role FROM members m JOIN github_users u ON m.user_id=u.user_id WHERE u.active=1 AND m.project_id=?",
     projectId,
-  );
-  const agents = await db.rows<Omit<Context["agents"][number], "revoked"> & { revoked: number }>(
+  ) : [];
+  const agents = wants("agents") ? await db.rows<Omit<Context["agents"][number], "revoked"> & { revoked: number }>(
     "SELECT id agentId,user_id userId,device,harness,revoked FROM agents WHERE project_id=?",
     projectId,
-  );
-  const contracts = await db.rows<{ body: Contract }>(
+  ) : [];
+  const contracts = wants("contracts") ? await db.rows<{ body: Contract }>(
     "SELECT body FROM contracts WHERE project_id=?",
     projectId,
-  );
+  ) : [];
+  const { cursor, messages } = await inbox(db, a, wants("messages"));
   return {
     project: { projectId, name, role },
     userId,
     sessionId,
+    cursor,
     members,
-    ...data,
-    ...(await inbox(db, a)),
+    tasks,
+    repos: wants("repos") ? data.repos : [],
+    sessions: wants("sessions") ? data.sessions.filter(s => Date.parse(s.lastSeen) > cutoff) : [],
+    messages: messages.filter(m => Date.parse(m.at) > cutoff),
     agents: agents.map((r) => ({ ...r, revoked: !!r.revoked })),
     contracts: contracts.map((r) => r.body),
-    conflicts: conflicts(data.tasks),
+    conflicts: wants("conflicts") ? conflicts(data.tasks) : [],
   };
 }
 
