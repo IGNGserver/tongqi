@@ -181,6 +181,8 @@ try {
   }
   assert.ok(sockets.some((ws) => ws.url().endsWith("/ws")));
   await nav("nav-tasks");
+  await page.getByRole("listitem").filter({ hasText: "分页接口" }).first().click();
+  await page.getByRole("heading", { name: "分页接口" }).waitFor();
   await page.getByTestId("task-tab-handoff").click();
   await page.getByRole("textbox", { name: /改动总结/ }).fill("增加分页");
   await fill("例如：测试已通过", "模拟测试通过");
