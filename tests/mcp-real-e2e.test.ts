@@ -110,8 +110,8 @@ test("standard MCP over HTTP with a Web repo token and no params.auth (WS1 write
   const title = "standard client";
   const write = await rpc(call(4, "start_task", { ...project, requestId: randomUUID(), title }));
   const after = output.get_context.parse(toolPayload(await rpc(call(5, "get_context", project)), 5));
-  // WS1: flip to true when a repo bearer can start a task without params.auth.sessionToken.
-  const supportsStandardWrites = false;
+  // WS1: repo bearer can start a task without params.auth.sessionToken.
+  const supportsStandardWrites = true;
   if (supportsStandardWrites) {
     const { task } = output.start_task.parse(toolPayload(write, 4));
     assert.equal(task.title, title);
@@ -165,10 +165,10 @@ test("real CLI stdio forwards scoped reads and ACL errors, distinguishes revocat
     jsonrpc: "2.0", id: 3,
     error: { code: -32001, message: "Token has been revoked", data: { code: "MCP_TOKEN_REVOKED" } },
   }]);
-  // WS3: HTTP 200 with a native -32001 is passed through without local auth handling.
-  assert.equal(revoked.code, 0);
-  assert.equal(revoked.stderr, "");
-  assert.ok(readSessionCredential(stateDir, session.sessionId));
+  // WS3: HTTP 200 with a native -32001 exits 3 and discards the local session credential.
+  assert.equal(revoked.code, 3);
+  assert.match(revoked.stderr, /JSON-RPC -32001: token revoked; local credential discarded/);
+  assert.ok(!readSessionCredential(stateDir, session.sessionId));
 
   store(invalid);
   const rejected = await proxy(initialize, list);
