@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Body1, Button, Caption1, Title2 } from "@fluentui/react-components";
 import {
-  BranchFork24Regular,
   Info20Regular,
   LockClosed20Regular,
   Open16Regular
@@ -101,21 +100,20 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
               color: "var(--tq-text)"
             }}
           >
-            <div
+            <img
+              src="/icon.svg"
+              alt=""
+              width={36}
+              height={36}
               style={{
                 width: 36,
                 height: 36,
-                borderRadius: 12,
-                background: "var(--tq-accent-soft)",
-                color: "var(--tq-accent)",
-                display: "grid",
-                placeItems: "center",
+                borderRadius: 9,
+                display: "block",
                 flexShrink: 0
               }}
               aria-hidden="true"
-            >
-              <BranchFork24Regular />
-            </div>
+            />
             <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em" }}>同契</span>
           </div>
           <ThemeSwitcher compact />

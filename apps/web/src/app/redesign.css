@@ -292,11 +292,15 @@
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
-  background: var(--tq-accent, #6366f1);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
+  border-radius: 6px;
+  background: transparent;
+  flex: none;
+}
+
+.tq-brand-mark-img {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .tq-brand-name {
