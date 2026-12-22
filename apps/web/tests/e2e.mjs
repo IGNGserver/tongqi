@@ -918,6 +918,7 @@ async function run() {
 
     // Mode switch 1: hub_admin switches approval -> private via 站点管理.
     await adminPage.getByTestId("site-tab-mode").click();
+    await matrix(adminPage, "access");
     await adminPage.getByTestId("access-mode-option-private").click();
     await adminPage.getByTestId("save-site-mode-btn").click();
     await adminPage.getByText(/已切换为「纯私有」/).waitFor();
@@ -959,6 +960,7 @@ async function run() {
       await shot(adminPage, `e2e-admin-my-repos-${themeName}-375`);
       await navigate(adminPage, "nav-site-admin");
       await adminPage.getByTestId("panel-site-admin").waitFor();
+      await adminPage.getByTestId("admin-section-trigger").click();
       await adminPage.getByTestId("site-tab-users").click();
       await adminPage.getByTestId("owner-role-locked").waitFor();
       await adminPage.waitForTimeout(150);
@@ -1366,6 +1368,7 @@ async function run() {
       }
       if (panelNav === "nav-site-admin") {
         await ownerPage.getByTestId("panel-site-admin").waitFor();
+        await ownerPage.getByTestId("admin-section-trigger").click();
         await ownerPage.getByTestId("site-tab-users").click();
         await ownerPage.getByTestId("owner-role-locked").waitFor();
       }
@@ -1433,6 +1436,10 @@ async function run() {
     await navigate(ownerPage, "nav-site-admin");
     await ownerPage.getByTestId("panel-site-admin").waitFor();
     await ownerPage.getByTestId("site-tab-owner").waitFor();
+    await matrix(ownerPage, "admin");
+    await ownerPage.getByTestId("site-tab-migration").click();
+    await ownerPage.getByRole("button", { name: "运行对账检查" }).waitFor();
+    await matrix(ownerPage, "audit");
 
     // 8b-vii. Fresh-site onboarding: only the owner completes mode selection; the
     // owner picks 纯私有, dashboard reflects it, second submission is ONBOARDING_CLOSED.
