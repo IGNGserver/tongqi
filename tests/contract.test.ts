@@ -11,8 +11,8 @@ test("v1 examples round-trip through the wire schemas", () => {
   }
   assert.deepEqual(Object.keys(input).sort(), Object.keys(output).sort());
 });
-test("MCP operations always take project scope and reject identity overrides", () => {
-  for (const op of tools) assert.ok(input[op].shape.projectId);
+test("MCP operations except list_projects take project scope and reject identity overrides", () => {
+  for (const op of tools) assert.equal("projectId" in input[op].shape, op !== "list_projects");
   const p = flow[0].input.projectId;
   assert.equal(input.get_context.safeParse({ projectId: p, userId: p }).success, false);
   for (const path of ["/etc", "a/../b", "../b", ".", "a//b", "a\\b"]) {

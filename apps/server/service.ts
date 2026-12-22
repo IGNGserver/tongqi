@@ -26,7 +26,7 @@ async function dispatch(db: DB, a: Actor, c: Call) {
   const { projectId, userId } = a;
   switch (c.op) {
     case "get_context":
-      return context(db, a);
+      return context(db, a, c.body);
     case "get_updates":
       return updates(db, a, c.body.after);
     case "list_webhooks":
@@ -108,14 +108,14 @@ async function execute(db: DB, c: Call, token: string, mcp: boolean, clock: () =
   const b = c.body;
   const a = await authorize(db, token, b.projectId, clock);
   if (mcp) ensure(a.sessionId, "FORBIDDEN");
-  return executeActor(db, a, c, token);
+  return executeActor(db, a, c, digest(token));
 }
 
-export async function executeActor(db: DB, a: Actor, c: Call, token: string) {
+export async function executeActor(db: DB, a: Actor, c: Call, credentialDigest: string) {
   const b = c.body;
   if (c.op === "record_merge" || c.op === "revoke_webhook") ensure(management(a), "FORBIDDEN");
   if (!("requestId" in b)) return dispatch(db, a, c);
-  const key = [a.projectId, digest(token), b.requestId];
+  const key = [a.projectId, credentialDigest, b.requestId];
   const fingerprint = digest(JSON.stringify([c.op, b]));
   const receipt = await db.one<{ fingerprint: string; response: unknown }>(
     "SELECT fingerprint,response FROM receipts WHERE project_id=? AND digest=? AND request_id=?",
