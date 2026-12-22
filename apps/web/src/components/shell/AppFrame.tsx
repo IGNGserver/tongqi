@@ -108,7 +108,13 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
 
           <Link href="/" className="tq-brand-link">
             <span className="tq-brand-mark" aria-hidden="true">
-              契
+              <img
+                src="/brand-mark.svg"
+                alt=""
+                width={26}
+                height={26}
+                className="tq-brand-mark-img"
+              />
             </span>
             <span className="tq-brand-name">同契</span>
           </Link>

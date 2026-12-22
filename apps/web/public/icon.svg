@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="同契 Tongqi">
+  <defs>
+    <linearGradient id="tq-tally-grad" x1="-150" y1="150" x2="150" y2="-150" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="tq-bg-grad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141827"/>
+      <stop offset="100%" stop-color="#0D0F18"/>
+    </linearGradient>
+    <radialGradient id="tq-dot-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tq-rim-grad" x1="0" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="115.2" fill="url(#tq-bg-grad)"/>
+  <rect x="4" y="4" width="504" height="504" rx="112.2" fill="none" stroke="url(#tq-rim-grad)" stroke-width="6"/>
+  <g transform="translate(249.12 261.16) rotate(45) scale(0.8600)">
+    <path d="M -108.00 114.00 A 38.00 38.00 0 0 1 -146.00 76.00 L -146.00 -108.00 A 38.00 38.00 0 0 1 -108.00 -146.00 L -31.50 -146.00 A 18.00 18.00 0 0 1 -13.50 -128.00 L -13.50 -72.50 A 14.00 14.00 0 0 0 0.50 -58.50 L 3.84 -58.50 A 16.66 16.66 0 0 1 20.50 -41.84 L 20.50 -30.50 A 17.00 17.00 0 0 1 3.50 -13.50 L -30.50 -13.50 A 17.00 17.00 0 0 0 -47.50 3.50 L -47.50 68.84 A 16.66 16.66 0 0 0 -30.84 85.50 L -27.46 85.50 A 13.96 13.96 0 0 1 -13.50 99.47 L -13.50 100.03 A 13.96 13.96 0 0 1 -27.46 114.00 L -108.00 114.00 Z" fill="url(#tq-tally-grad)"/>
+    <path d="M 108.00 -114.00 A 38.00 38.00 0 0 1 146.00 -76.00 L 146.00 108.00 A 38.00 38.00 0 0 1 108.00 146.00 L 31.50 146.00 A 18.00 18.00 0 0 1 13.50 128.00 L 13.50 72.50 A 14.00 14.00 0 0 0 -0.50 58.50 L -3.84 58.50 A 16.66 16.66 0 0 1 -20.50 41.84 L -20.50 30.50 A 17.00 17.00 0 0 1 -3.50 13.50 L 30.50 13.50 A 17.00 17.00 0 0 0 47.50 -3.50 L 47.50 -68.84 A 16.66 16.66 0 0 0 30.84 -85.50 L 27.46 -85.50 A 13.96 13.96 0 0 1 13.50 -99.47 L 13.50 -100.03 A 13.96 13.96 0 0 1 27.46 -114.00 L 108.00 -114.00 Z" fill="url(#tq-tally-grad)"/>
+    <circle cx="14.0" cy="-158.0" r="41.6" fill="url(#tq-dot-glow)"/>
+    <circle cx="14.0" cy="-158.0" r="22.5" fill="#F59E0B"/>
+  </g>
+</svg>

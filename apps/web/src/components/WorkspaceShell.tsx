@@ -14,7 +14,6 @@ import {
   Chat20Regular,
   ChevronDown16Regular,
   Folder20Regular,
-  Grid20Regular,
   Home20Regular,
   Key20Regular,
   Laptop20Regular,
@@ -1343,7 +1342,13 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           <nav className="tq-nav" aria-label="看板导航">
             <div className="tq-nav-brand">
               <span className="tq-brand-mark" aria-hidden="true">
-                <Grid20Regular style={{ width: 17, height: 17 }} />
+                <img
+                  src="/brand-mark.svg"
+                  alt=""
+                  width={26}
+                  height={26}
+                  className="tq-brand-mark-img"
+                />
               </span>
               <span className="tq-nav-brand-text">
                 <span className="tq-nav-brand-title">同契 · Tongqi</span>

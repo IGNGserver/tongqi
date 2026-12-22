@@ -6,7 +6,6 @@ import {
   ArrowLeft20Regular,
   ArrowRight20Regular,
   ArrowSync20Regular,
-  BranchFork24Regular,
   Checkmark16Regular,
   ErrorCircle20Regular,
   Key20Regular,
@@ -258,7 +257,15 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
       <div className="setup-panel">
         <aside className="setup-rail">
           <div className="setup-brand">
-            <BranchFork24Regular aria-hidden="true" /> 同契 <span>首次安装</span>
+            <img
+              src="/icon.svg"
+              alt=""
+              width={28}
+              height={28}
+              style={{ width: 28, height: 28, borderRadius: 7, flexShrink: 0 }}
+              aria-hidden="true"
+            />
+            同契 <span>首次安装</span>
           </div>
           <ol aria-label="安装进度">
             {steps.map((label, index) => (
