@@ -294,6 +294,13 @@ async function run() {
     await page.getByTestId("sync-status-badge").filter({ hasText: /已同步|实时同步/ }).waitFor({ timeout: 10_000 });
 
     await matrix(page, "messages");
+    if (process.env.TONGQI_MATRIX_DIR) {
+      await page.getByTestId("nav-dependencies").click();
+      await page.getByRole("heading", { name: "合并先后顺序" }).waitFor();
+      await matrix(page, "dependencies");
+      await page.getByTestId("nav-messages").click();
+      await page.getByTestId("messages-view").waitFor();
+    }
     // 3b. Verify ThemeSwitcher 3-state capsule persists to localStorage and toggles dataset.theme
     const themeGroup = page.getByRole("radiogroup", { name: "主题模式" });
     await themeGroup.getByRole("radio", { name: /深色模式/ }).click();

@@ -32,13 +32,16 @@ import {
 } from "@/lib/presence";
 import { TqCombobox, TqDropdown, TqSegmentedControl } from "@/components/ui";
 
+import { groupThreads } from "./threads";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
 interface MessagesViewProps {
   context: Context;
   nowMs: number;
   busy: boolean;
   hasActivePanelSession: boolean;
   initialThreadId?: string | null;
-  compact?: boolean;
   onSendMessage: (payload: {
     kind: MessageKind;
     text: string;
@@ -49,20 +52,12 @@ interface MessagesViewProps {
   onSelectTask: (taskId: string) => void;
 }
 
-interface MessageThread {
-  root: Message;
-  replies: Message[];
-  latestAt: string;
-  hasNeedsReply: boolean;
-}
-
 export function MessagesView({
   context,
   nowMs,
   busy,
   hasActivePanelSession,
   initialThreadId = null,
-  compact = false,
   onSendMessage,
   onSelectTask
 }: MessagesViewProps) {
@@ -90,11 +85,7 @@ export function MessagesView({
     () => new Map<string, Task>(context.tasks.map((t) => [t.taskId, t])),
     [context.tasks]
   );
-  const messagesById = useMemo(
-    () => new Map<string, Message>(context.messages.map((m) => [m.messageId, m])),
-    [context.messages]
-  );
-
+  const pathname = usePathname();
   const otherSessions = context.sessions.filter((s) => s.sessionId !== context.sessionId);
 
   function formatSessionName(sid: string) {
@@ -112,37 +103,7 @@ export function MessagesView({
     return `${m?.username ?? "成员"} / ${s.harness || s.device}`;
   }
 
-  const threads = useMemo<MessageThread[]>(() => {
-    const findRootId = (msg: Message): string => {
-      let cur = msg;
-      const seen = new Set<string>();
-      while (cur.replyTo && messagesById.has(cur.replyTo) && !seen.has(cur.replyTo)) {
-        seen.add(cur.replyTo);
-        cur = messagesById.get(cur.replyTo)!;
-      }
-      return cur.messageId;
-    };
-
-    const groups = new Map<string, { root: Message; replies: Message[] }>();
-    for (const m of context.messages) {
-      const rootId = findRootId(m);
-      const rootMsg = messagesById.get(rootId) ?? m;
-      if (!groups.has(rootId)) {
-        groups.set(rootId, { root: rootMsg, replies: [] });
-      }
-      if (m.messageId !== rootId) {
-        groups.get(rootId)!.replies.push(m);
-      }
-    }
-
-    const built: MessageThread[] = Array.from(groups.values()).map(({ root, replies }) => {
-      const sortedReplies = [...replies].sort((a, b) => a.at.localeCompare(b.at));
-      const latestAt = sortedReplies.length > 0 ? sortedReplies[sortedReplies.length - 1].at : root.at;
-      const hasNeedsReply = root.needsReply || sortedReplies.some((r) => r.needsReply);
-      return { root, replies: sortedReplies, latestAt, hasNeedsReply };
-    });
-
-    return built
+  const threads = useMemo(() => groupThreads(context.messages)
       .filter((t) => {
         if (initialThreadId && t.root.messageId !== initialThreadId) {
           return false;
@@ -152,8 +113,7 @@ export function MessagesView({
         if (filter === "private") return t.root.toSessionId !== null || t.replies.some((r) => r.toSessionId !== null);
         return true;
       })
-      .sort((a, b) => b.latestAt.localeCompare(a.latestAt));
-  }, [context.messages, messagesById, filter, initialThreadId]);
+    , [context.messages, filter, initialThreadId]);
 
   const pendingCount = context.messages.filter((m) => m.needsReply).length;
   const decisionCount = context.messages.filter((m) => m.kind === "decision").length;
@@ -276,17 +236,18 @@ export function MessagesView({
   return (
     <div className="tq-stack-md" data-testid="messages-view">
       {/* Primary Communication Stream */}
-      <Card className="tq-card tq-stack-md" style={{ padding: compact ? 16 : 20 }}>
+      <Card className="tq-card tq-stack-md" style={{ paddingInline: 0 }}>
         <div className="tq-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
           <div className="tq-row" style={{ gap: 8 }}>
             <Chat20Regular style={{ color: "var(--tq-accent)" }} aria-hidden="true" />
             <Subtitle2 as="h2" style={{ margin: 0 }}>
-              {initialThreadId ? "消息会话详情" : "代理协作动态与消息"}
+              {initialThreadId ? "讨论详情" : "讨论"}
             </Subtitle2>
             <span className="tq-pill tq-pill-neutral tq-tabular">{threads.length} 条会话</span>
           </div>
 
-          <TabList
+          {initialThreadId ? <Link className="tq-link-inline" href={pathname} onClick={() => setFilter("all")}>返回全部讨论</Link> :
+          <TabList className="tq-tab-list"
             selectedValue={filter}
             onTabSelect={(_, d) => setFilter(d.value as typeof filter)}
             aria-label="筛选消息"
@@ -302,14 +263,14 @@ export function MessagesView({
               <span className="tq-tabular">结论 ({decisionCount})</span>
             </Tab>
             <Tab value="private">定向</Tab>
-          </TabList>
+          </TabList>}
         </div>
 
         {threads.length === 0 ? (
           <div className="tq-empty-subtle">
             <Body1 className="tq-secondary">
               {filter === "all"
-                ? "当前仓库还没有代理沟通记录。当 AI 编程助手通过 MCP 同步进展、提问或记录结论时，这里会实时呈现完整对话链路。"
+                ? "暂无可见讨论。"
                 : "当前筛选条件下暂无消息。"}
             </Body1>
           </div>
@@ -377,6 +338,7 @@ export function MessagesView({
       <Card className="tq-card tq-composer-dock" style={{ padding: composerOpen ? 16 : 12 }}>
         <button
           type="button"
+          data-testid="message-composer-toggle"
           className="tq-composer-toggle"
           aria-expanded={composerOpen}
           onClick={() => setComposerOpen((prev) => !prev)}
@@ -387,7 +349,7 @@ export function MessagesView({
               发消息或记结论
             </strong>
             {!hasActivePanelSession ? (
-              <Caption1 className="tq-muted">（只读模式：需先点击右上角“开启协作”）</Caption1>
+              <Caption1 className="tq-muted">（只读）</Caption1>
             ) : null}
           </span>
           {composerOpen ? <ChevronDown16Regular /> : <ChevronUp16Regular />}
@@ -397,10 +359,11 @@ export function MessagesView({
           <div className="tq-stack-sm" style={{ marginTop: 12 }}>
             {!hasActivePanelSession ? (
               <Caption1 className="tq-muted" data-testid="messages-safety-note">
-                当前为只读浏览状态。点击右上角“开启协作”后即可在网页端向代理发送消息或记录结论。
+                {context.project.role === "observer" ? "观察者仅可查看消息。" : "请先开启协作再发送消息。"}
               </Caption1>
             ) : (
               <form onSubmit={handleSend} className="tq-stack-sm" style={{ gap: 12 }}>
+                <Caption1 data-testid="messages-safety-note">消息会同步给协作者，请勿发送凭据。</Caption1>
                 {formErr ? (
                   <MessageBar intent="error" role="alert">
                     <MessageBarBody>{formErr}</MessageBarBody>

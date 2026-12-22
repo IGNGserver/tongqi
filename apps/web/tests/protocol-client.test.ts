@@ -333,3 +333,18 @@ test("access.ts label maps match SPEC.md Chinese labels and precedence", () => {
   assert.equal(MIN_ROLE_META.whitelist_only.label, "仅白名单可访问");
   assert.equal(ACCESS_REASON_META.REPO_BLACKLISTED.label, "黑名单拦截");
 });
+
+test("threads group nested replies once and order conversations by last activity", async () => {
+  const { groupThreads } = await import("../src/components/threads.ts");
+  const message = (messageId: string, replyTo: string | null, at: string, needsReply = false) =>
+    ({ messageId, replyTo, at, needsReply } as Parameters<typeof groupThreads>[0][number]);
+  const rows = groupThreads([
+    message("leaf", "child", "04", true),
+    message("parent", null, "01"),
+    message("other", "missing", "03"),
+    message("child", "parent", "02")
+  ]);
+  assert.deepEqual(rows.map(t => [t.root.messageId, t.hasNeedsReply]), [["parent", true], ["other", false]]);
+  assert.deepEqual(rows[0].replies.map(m => m.messageId), ["child", "leaf"]);
+  assert.deepEqual(groupThreads([]), []);
+});

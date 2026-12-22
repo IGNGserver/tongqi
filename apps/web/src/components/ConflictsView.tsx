@@ -158,7 +158,7 @@ export function ConflictsView({ context, nowMs, onSelectTask }: ConflictsViewPro
               <Card
                 key={`${conflict.taskId}-${conflict.otherTaskId}-${conflict.scope.path}-${idx}`}
                 className="tq-card tq-stack-sm"
-                style={{ padding: 18, gap: 12 }}
+                style={{ padding: "16px 0", gap: 12 }}
               >
                 <div className="tq-row">
                   <Warning20Regular style={{ color: "var(--tq-pill-warning-fg)", flexShrink: 0 }} />

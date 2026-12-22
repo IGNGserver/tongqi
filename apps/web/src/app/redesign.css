@@ -612,62 +612,6 @@
   font-weight: 600;
 }
 
-/* Compact Inline Status Strip */
-.tq-status-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.tq-status-chip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-radius: 10px;
-  text-decoration: none;
-  border: 1px solid var(--tq-border, rgba(148, 163, 184, 0.16));
-  background: var(--tq-surface, rgba(255, 255, 255, 0.03));
-  color: var(--tq-text, inherit);
-  font-size: 13px;
-  transition: border-color 0.15s ease, transform 0.12s ease;
-}
-
-.tq-status-chip:hover {
-  border-color: var(--tq-accent, #6366f1);
-  transform: translateY(-1px);
-}
-
-.tq-status-chip.is-warning {
-  border-color: color-mix(in srgb, #f59e0b 45%, transparent);
-}
-
-.tq-status-chip.is-success {
-  border-color: color-mix(in srgb, #10b981 45%, transparent);
-}
-
-.tq-status-chip.is-brand {
-  border-color: color-mix(in srgb, var(--tq-accent, #6366f1) 45%, transparent);
-}
-
-/* ---------- Status Dots & Threaded Messages ---------- */
-.tq-status-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--tq-muted, #64748b);
-  flex-shrink: 0;
-}
-
-.tq-status-dot.is-online {
-  background: #10b981;
-}
-
-.tq-status-dot.is-warning {
-  background: #f59e0b;
-}
-
 .tq-thread-list {
   display: flex;
   flex-direction: column;
@@ -675,12 +619,9 @@
 }
 
 .tq-thread-card {
-  border: 1px solid var(--tq-border, rgba(148, 163, 184, 0.16));
-  border-radius: 12px;
-  background: var(--tq-bg, rgba(0, 0, 0, 0.12));
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
+  border-top: 1px solid var(--tq-border);
+  padding: 16px 0;
+  display: grid;
   gap: 8px;
 }
 
@@ -751,7 +692,9 @@
 
 .tq-composer-dock {
   position: sticky;
-  bottom: 12px;
+  bottom: 0;
+  max-height: 65dvh;
+  overflow: auto;
   z-index: 20;
 }
 

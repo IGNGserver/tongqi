@@ -232,7 +232,7 @@ try {
   await nav("nav-admin");
   await page.getByTestId("admin-tab-members").click();
   await visible("zz/other");
-  assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "demo/atlas", exact: true }).count(), 0);
   await page.getByTestId("sidebar-repo-demo/atlas").click();
   await page.waitForURL(/\/r\/demo\/atlas/);
   await visible("demo/atlas");

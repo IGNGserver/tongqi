@@ -21,7 +21,7 @@ import {
   ACCESS_REASON_META,
   HUB_ROLE_META,
 } from "@/lib/access";
-import { isSessionOnlineAt, ROLE_META } from "@/lib/presence";
+import { ROLE_META } from "@/lib/presence";
 import type {
   Binding,
   Conflict,
@@ -627,18 +627,6 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
     }
   }
 
-  const activeTaskCount = context
-    ? context.tasks.filter((t) => t.progress !== "finished").length
-    : 0;
-  const conflictCount = context ? context.conflicts.length : 0;
-  const waitingDepsCount = context
-    ? context.tasks.filter((t) => t.merge === "waiting").length
-    : 0;
-  const onlineSessionCount = context
-    ? context.sessions.filter((s) => isSessionOnlineAt(s, nowMs)).length
-    : 0;
-  const pendingReplyCount = context ? context.messages.filter((m) => m.needsReply).length : 0;
-
   const tabs: { id: RepoTab; label: string }[] = [
     { id: "overview", label: "总览" },
     { id: "messages", label: mobile ? "消息" : "消息与结论" },
@@ -658,7 +646,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   ));
   const accessDetails = session && (
     <div className="tq-row tq-secondary">
-      <span data-testid="hub-role-badge">{HUB_ROLE_META[session.user.hubRole].label}</span>
+      <span data-testid="hub-role-badge">站点 · {HUB_ROLE_META[session.user.hubRole].label}</span>
       <span data-testid="hub-mode-badge">{ACCESS_MODE_META[session.hubAccessMode].label}</span>
     </div>
   );
@@ -738,7 +726,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
 
           <div className="tq-access-line">
             <div className="tq-row">
-              {context && <span>{ROLE_META[context.project.role].label}</span>}
+              {context && <span>项目{ROLE_META[context.project.role].label} ·</span>}
               {targetRepo && <span data-testid="repo-access-reason-badge">
                 {ACCESS_REASON_META[targetRepo.hubAccess.reason].label}
               </span>}
@@ -797,61 +785,15 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
         ) : context ? (
           <>
             {tab === "overview" ? (
-              <div className="tq-stack-md">
-                {/* Compact Inline Status Strip */}
-                <div className="tq-status-strip" aria-label="关键协作指标">
-                  <Link href={repoTabPath(fullName, "tasks")} className="tq-status-chip">
-                    <span className="tq-muted">进行中任务</span>
-                    <strong className="tq-tabular">{activeTaskCount}</strong>
-                  </Link>
-                  <Link
-                    href={repoTabPath(fullName, "conflicts")}
-                    className={`tq-status-chip${conflictCount > 0 ? " is-warning" : ""}`}
-                  >
-                    <span className="tq-muted">改动冲突</span>
-                    <strong className="tq-tabular">{conflictCount}</strong>
-                  </Link>
-                  <Link
-                    href={repoTabPath(fullName, "sessions")}
-                    className={`tq-status-chip${onlineSessionCount > 0 ? " is-success" : ""}`}
-                  >
-                    <span className="tq-muted">在线设备</span>
-                    <strong className="tq-tabular">{onlineSessionCount}</strong>
-                  </Link>
-                  <Link
-                    href={repoTabPath(fullName, "messages")}
-                    className={`tq-status-chip${pendingReplyCount > 0 ? " is-brand" : ""}`}
-                  >
-                    <span className="tq-muted">待回复消息</span>
-                    <strong className="tq-tabular">{pendingReplyCount}</strong>
-                  </Link>
-                </div>
-
-                {/* Primary Fold: Live Threaded Agent Communication Stream */}
-                <MessagesView
-                  context={context}
-                  nowMs={nowMs}
-                  busy={busy}
-                  hasActivePanelSession={Boolean(currentPanelSession)}
-                  compact
-                  onSendMessage={handleSendMessage}
-                  onSelectTask={(tid) => handleSelectTask(tid)}
-                />
-
-                {/* Secondary Details: Project Snapshot */}
-                <details className="tq-details">
-                  <summary className="tq-details-summary">展开完整项目协作概览</summary>
-                  <div className="tq-details-body">
-                    <OverviewPanel
-                      context={context}
-                      events={events}
-                      nowMs={nowMs}
-                      onNavigate={handleNavigateSection}
-                      onSelectTask={(tid) => handleSelectTask(tid)}
-                    />
-                  </div>
-                </details>
-              </div>
+              <OverviewPanel
+                key={context.project.projectId}
+                context={context}
+                events={events}
+                nowMs={nowMs}
+                onNavigate={handleNavigateSection}
+                onSelectTask={handleSelectTask}
+                fullName={fullName}
+              />
             ) : tab === "messages" ? (
               <MessagesView
                 context={context}

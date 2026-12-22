@@ -208,16 +208,6 @@ html[data-theme="dark"] .skip-link {
   border-color: transparent !important;
 }
 
-.fui-Button:not(.tq-nav-item):not(.tq-drawer-trigger):not(.tq-cmd-item):not(.tq-cmd-trigger):not(.tq-theme-option):not(.tq-user-trigger):not(.tq-task-row-btn) {
-  border-radius: var(--tq-radius-pill);
-  transition:
-    background-color var(--tq-transition),
-    border-color var(--tq-transition),
-    color var(--tq-transition),
-    box-shadow var(--tq-transition),
-    transform 120ms ease;
-}
-
 .fui-Button:focus-visible {
   outline: 2px solid var(--tq-accent);
   outline-offset: 2px;
@@ -1574,22 +1564,16 @@ html[data-theme="dark"] .tq-theme-option[aria-checked="true"] {
 }
 
 .tq-task-row-btn {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
   width: 100%;
   text-align: left;
-  background: var(--tq-surface);
+  background: transparent;
   color: inherit;
-  border: 1px solid var(--tq-border);
-  border-radius: var(--tq-radius-inner);
-  padding: 13px 15px;
+  border: none;
+  border-bottom: 1px solid var(--tq-border);
   cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
-  transition:
-    border-color var(--tq-transition),
-    background-color var(--tq-transition),
-    box-shadow var(--tq-transition);
 }
 
 .tq-task-row-btn:hover {
@@ -1955,8 +1939,7 @@ html[data-theme="dark"] .tq-theme-option[aria-checked="true"] {
     padding: 16px 16px 36px;
   }
 
-  .tq-two-col,
-  .tq-split-tasks {
+  .tq-two-col {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1965,13 +1948,14 @@ html[data-theme="dark"] .tq-theme-option[aria-checked="true"] {
     display: inline-flex;
   }
 
-  .tq-split-tasks[data-mobile-view="detail"] .tq-tasks-list-col {
-    display: none;
-  }
+}
 
-  .tq-split-tasks[data-mobile-view="list"] .tq-tasks-detail-col {
-    display: none;
-  }
+.tq-workspace-page { container-type: inline-size; }
+@container (max-width: 840px) {
+  .tq-split-tasks { grid-template-columns: minmax(0, 1fr); }
+  .tq-split-tasks .fui-Button.tq-mobile-only { display: inline-flex; }
+  .tq-split-tasks[data-mobile-view="detail"] .tq-tasks-list-col,
+  .tq-split-tasks[data-mobile-view="list"] .tq-tasks-detail-col { display: none; }
 }
 
 @media (max-width: 740px) {

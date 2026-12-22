@@ -90,10 +90,10 @@ export function SessionsPanel({
           <div className="tq-stack-xs">
             <div className="tq-row">
               <PlugConnected20Regular style={{ color: "var(--tq-accent)" }} />
-              <Subtitle2 as="h2">本机网页协作状态</Subtitle2>
+              <Subtitle2 as="h2">本机协作</Subtitle2>
             </div>
             <Caption1 className="tq-muted">
-              开启后即可新建任务、更新进度和发消息。系统会自动保持在线。
+              {panelSession ? "协作会话与当前仓库关联。" : "开启后可新建任务、更新进度和发消息。"}
             </Caption1>
           </div>
           {panelSession ? (

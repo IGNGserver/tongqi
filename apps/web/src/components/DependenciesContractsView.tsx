@@ -421,6 +421,9 @@ export function DependenciesContractsView({
                       </Button>
                     ) : null}
                   </div>
+                  <details className="tq-details">
+                    <summary>查看变更与验证结果</summary>
+                    <div className="tq-stack-xs">
                   <Caption1 className="tq-secondary">
                     <strong>原来怎样：</strong>
                     {c.before}
@@ -441,6 +444,8 @@ export function DependenciesContractsView({
                     <strong>测试结果：</strong>
                     {c.evidence}
                   </Caption1>
+                    </div>
+                  </details>
                 </div>
               );
             })}
