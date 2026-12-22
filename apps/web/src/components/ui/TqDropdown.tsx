@@ -71,6 +71,7 @@ export function TqDropdown<T extends string = string>({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.nativeEvent.isComposing) return;
     if (disabled) return;
     if (!open) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
@@ -86,30 +87,20 @@ export function TqDropdown<T extends string = string>({
       return;
     }
 
-    if (e.key === "ArrowDown") {
+    if (["Home", "End", "ArrowDown", "ArrowUp"].includes(e.key)) {
       e.preventDefault();
-      setActiveIndex((prev) => {
-        for (let i = 1; i <= options.length; i += 1) {
-          const next = (prev + i) % options.length;
-          if (!options[next]?.disabled) return next;
+      const direction = e.key === "End" || e.key === "ArrowUp" ? -1 : 1;
+      const start = e.key === "Home" ? -1 : e.key === "End" ? 0 : activeIndex;
+      for (let i = 1; i <= options.length; i++) {
+        const next = (start + direction * i + options.length) % options.length;
+        if (!options[next].disabled) {
+          setActiveIndex(next);
+          document.getElementById(listboxId + "-" + next)?.scrollIntoView({ block: "nearest" });
+          break;
         }
-        return prev;
-      });
+      }
       return;
     }
-
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActiveIndex((prev) => {
-        for (let i = 1; i <= options.length; i += 1) {
-          const next = (prev - i + options.length) % options.length;
-          if (!options[next]?.disabled) return next;
-        }
-        return prev;
-      });
-      return;
-    }
-
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       const target = options[activeIndex];
@@ -179,6 +170,7 @@ export function TqDropdown<T extends string = string>({
                   key={`${opt.value}-${idx}`}
                   type="button"
                   role="option"
+                  id={listboxId + "-" + idx}
                   aria-selected={isSelected}
                   disabled={opt.disabled}
                   className={`tq-dropdown-option${isSelected ? " is-selected" : ""}${

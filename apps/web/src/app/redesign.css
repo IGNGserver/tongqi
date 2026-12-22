@@ -18,8 +18,8 @@
   min-width: 140px;
   height: 34px;
   padding: 0 10px 0 12px;
-  border-radius: 9px;
-  border: 1px solid var(--tq-border, rgba(148, 163, 184, 0.22));
+  border-radius: 6px;
+  border: 1px solid var(--tq-border-strong);
   background: var(--tq-surface, rgba(255, 255, 255, 0.04));
   color: var(--tq-text, inherit);
   font-size: 13px;
@@ -86,16 +86,16 @@
 
 .tq-dropdown-surface {
   padding: 6px !important;
-  border-radius: 12px !important;
+  border-radius: 10px !important;
   min-width: 210px;
-  max-width: 360px;
+  max-width: calc(100vw - 32px);
   border: 1px solid var(--tq-border, rgba(148, 163, 184, 0.22)) !important;
   background: var(--tq-surface-elevated, var(--tq-surface, #161b22)) !important;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28) !important;
+  box-shadow: var(--tq-shadow-float) !important;
 }
 
 .tq-combobox-surface {
-  min-width: 260px;
+  min-width: min(260px, calc(100vw - 32px));
 }
 
 .tq-combobox-search {
@@ -583,10 +583,10 @@
 .tq-remark-popover {
   width: 280px;
   padding: 12px !important;
-  border-radius: 12px !important;
+  border-radius: 10px !important;
   border: 1px solid var(--tq-border, rgba(148, 163, 184, 0.22)) !important;
   background: var(--tq-surface-elevated, var(--tq-surface, #161b22)) !important;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28) !important;
+  box-shadow: var(--tq-shadow-float) !important;
 }
 
 .tq-remark-title {

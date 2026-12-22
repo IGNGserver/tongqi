@@ -39,6 +39,19 @@ export function TqSegmentedControl<T extends string = string>({
       role="radiogroup"
       aria-label={ariaLabel}
       data-testid={testId}
+      onKeyDown={(event) => {
+        const keys = ["ArrowRight", "ArrowDown", "ArrowUp", "ArrowLeft", "Home", "End"];
+        if (!keys.includes(event.key)) return;
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+        if (!buttons.length) return;
+        event.preventDefault();
+        const step = keys.indexOf(event.key) < 2 ? 1 : -1;
+        const index = buttons.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+          : (index + step + buttons.length) % buttons.length;
+        buttons[next].focus();
+        buttons[next].click();
+      }}
     >
       {options.map((opt) => {
         const selected = opt.value === value;

@@ -83,21 +83,24 @@ export function TqCombobox<T extends string = string>({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
       setOpen(false);
       return;
     }
-    if (e.key === "ArrowDown") {
+    if (["Home", "End", "ArrowDown", "ArrowUp"].includes(e.key)) {
       e.preventDefault();
-      if (filtered.length === 0) return;
-      setActiveIndex((prev) => (prev + 1) % filtered.length);
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      if (filtered.length === 0) return;
-      setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+      const direction = e.key === "End" || e.key === "ArrowUp" ? -1 : 1;
+      const start = e.key === "Home" ? -1 : e.key === "End" ? 0 : activeIndex;
+      for (let i = 1; i <= filtered.length; i++) {
+        const next = (start + direction * i + filtered.length) % filtered.length;
+        if (!filtered[next].disabled) {
+          setActiveIndex(next);
+          document.getElementById(listboxId + "-" + next)?.scrollIntoView({ block: "nearest" });
+          break;
+        }
+      }
       return;
     }
     if (e.key === "Enter") {
@@ -171,6 +174,7 @@ export function TqCombobox<T extends string = string>({
                   key={`${opt.value}-${idx}`}
                   type="button"
                   role="option"
+                  id={listboxId + "-" + idx}
                   aria-selected={isSelected}
                   disabled={opt.disabled}
                   className={`tq-dropdown-option${isSelected ? " is-selected" : ""}${
