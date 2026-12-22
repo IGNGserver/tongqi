@@ -163,7 +163,7 @@ export async function exerciseMcp(pool: Pool) {
     assert.equal(stale.sessionId, null);
     assert.equal(stale.messages.length, 0);
     await denied(token, write, -32040, "MCP_SESSION_REQUIRED");
-    await denied(repoToken, task, -32040, "MCP_SESSION_REQUIRED");
+    await denied(repoToken, { ...task, auth }, -32040, "MCP_SESSION_REQUIRED");
     assert.equal((await rpc(token, { name: "heartbeat", arguments: p, auth })).result.isError, false);
     const renewed = text(await rpc(token, { ...read, auth }));
     assert.equal(renewed.sessionId, own.session.sessionId);
