@@ -90,10 +90,10 @@ export function SessionsPanel({
           <div className="tq-stack-xs">
             <div className="tq-row">
               <PlugConnected20Regular style={{ color: "var(--tq-accent)" }} />
-              <Subtitle2 as="h2">本机网页协作状态</Subtitle2>
+              <Subtitle2 as="h2">本机协作</Subtitle2>
             </div>
             <Caption1 className="tq-muted">
-              开启后即可新建任务、更新进度和发消息。系统会自动保持在线。
+              {panelSession ? "协作会话与当前仓库关联。" : "开启后可新建任务、更新进度和发消息。"}
             </Caption1>
           </div>
           {panelSession ? (
@@ -286,12 +286,12 @@ export function SessionsPanel({
             <table className="tq-table">
               <thead>
                 <tr>
-                  <th>状态</th>
-                  <th>成员</th>
-                  <th>设备与工具</th>
-                  <th>接入方式</th>
-                  <th>最近活跃</th>
-                  <th>正在处理</th>
+                  <th scope="col">状态</th>
+                  <th scope="col">成员</th>
+                  <th scope="col">设备与工具</th>
+                  <th scope="col">接入方式</th>
+                  <th scope="col">最近活跃</th>
+                  <th scope="col">正在处理</th>
                 </tr>
               </thead>
               <tbody>
@@ -301,7 +301,7 @@ export function SessionsPanel({
                   const heldTasks = context.tasks.filter((t) => t.sessionId === s.sessionId);
                   return (
                     <tr key={s.sessionId}>
-                      <td>
+                      <td data-label="状态">
                         <span className={`tq-pill ${online ? "tq-pill-success" : "tq-pill-neutral"}`}>
                           <span
                             className={`tq-dot ${online ? "tq-dot-online" : "tq-dot-offline"}`}
@@ -310,7 +310,7 @@ export function SessionsPanel({
                           {online ? "在线" : "离线"}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="成员">
                         <div>
                           <strong>{member?.username ?? "成员"}</strong>
                         </div>
@@ -318,20 +318,20 @@ export function SessionsPanel({
                           {member ? ROLE_META[member.role].label : "已移出成员"}
                         </Caption1>
                       </td>
-                      <td title={`ID: ${s.sessionId}`}>
+                      <td data-label="设备与工具" title={`ID: ${s.sessionId}`}>
                         <strong>{s.device}</strong> · {s.harness}
                       </td>
-                      <td>
+                      <td data-label="接入方式">
                         <span className={`tq-pill ${s.agentId ? "tq-pill-info" : "tq-pill-brand"}`}>
                           {s.agentId ? "AI 工具" : "网页端"}
                         </span>
                       </td>
-                      <td className="tq-tabular">
+                      <td data-label="最近活跃" className="tq-tabular">
                         <div title={formatUtcTime(s.lastSeen)}>
                           {formatRelativeTime(s.lastSeen, nowMs)}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="正在处理">
                         {heldTasks.length === 0 ? (
                           <Caption1 className="tq-muted">空闲</Caption1>
                         ) : (

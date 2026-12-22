@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { myReposPath } from "@/lib/routes";
+
 import React, { useState } from "react";
 import {
   Body1,
@@ -154,14 +157,14 @@ export function ProjectAdminView({
               <table className="tq-table">
                 <thead>
                   <tr>
-                    <th>成员</th>
-                    <th>角色</th>
+                    <th scope="col">成员</th>
+                    <th scope="col">角色</th>
                   </tr>
                 </thead>
                 <tbody>
                   {context.members.map((m) => (
                     <tr key={m.userId}>
-                      <td>
+                      <td data-label="成员">
                         <strong>{m.username}</strong>
                         {m.userId === currentUserId ? (
                           <span className="tq-pill tq-pill-brand" style={{ marginLeft: 8 }}>
@@ -169,7 +172,7 @@ export function ProjectAdminView({
                           </span>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label="角色">
                         <span className={rolePillClass(m.role)}>{ROLE_META[m.role].label}</span>
                       </td>
                     </tr>
@@ -195,9 +198,8 @@ export function ProjectAdminView({
             ) : (
               <div className="tq-row">
                 {context.repos.map((r) => (
-                  <span key={r} className="tq-pill tq-pill-info mono">
-                    {r}
-                  </span>
+                  canRepo ? <Link key={r} className="tq-link-inline" href={myReposPath(r)}>{r} · 管理访问规则</Link>
+                    : <span key={r} className="mono">{r}</span>
                 ))}
               </div>
             )}
@@ -319,11 +321,11 @@ export function ProjectAdminView({
                 <table className="tq-table">
                   <thead>
                     <tr>
-                      <th>状态</th>
-                      <th>成员</th>
-                      <th>设备</th>
-                      <th>AI 工具</th>
-                      <th>操作</th>
+                      <th scope="col">状态</th>
+                      <th scope="col">成员</th>
+                      <th scope="col">设备</th>
+                      <th scope="col">AI 工具</th>
+                      <th scope="col">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -332,21 +334,23 @@ export function ProjectAdminView({
                       const revokable = canRevokeAgent(myRole, currentUserId, a);
                       return (
                         <tr key={a.agentId} title={`ID: ${a.agentId}`}>
-                          <td>
+                          <td data-label="状态">
                             <span className="tq-pill tq-pill-success">有效</span>
                           </td>
-                          <td>
+                          <td data-label="成员">
                             <Body2>{owner?.username ?? "成员"}</Body2>
                           </td>
-                          <td>{a.device}</td>
-                          <td>{a.harness}</td>
-                          <td>
+                          <td data-label="设备">{a.device}</td>
+                          <td data-label="AI 工具">{a.harness}</td>
+                          <td data-label="操作">
                             {revokable ? (
                               <Button
                                 size="small"
                                 appearance="outline"
                                 disabled={busy}
-                                onClick={() => void onRevokeAgent(a.agentId)}
+                                onClick={() => {
+                                  if (window.confirm(`停用 ${a.device} 的 ${a.harness} 连接？`)) void onRevokeAgent(a.agentId);
+                                }}
                               >
                                 停用
                               </Button>
@@ -372,10 +376,10 @@ export function ProjectAdminView({
                     <table className="tq-table">
                       <thead>
                         <tr>
-                          <th>状态</th>
-                          <th>成员</th>
-                          <th>设备</th>
-                          <th>AI 工具</th>
+                          <th scope="col">状态</th>
+                          <th scope="col">成员</th>
+                          <th scope="col">设备</th>
+                          <th scope="col">AI 工具</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -383,12 +387,12 @@ export function ProjectAdminView({
                           const owner = membersById.get(a.userId);
                           return (
                             <tr key={a.agentId} title={`ID: ${a.agentId}`}>
-                              <td>
+                              <td data-label="状态">
                                 <span className="tq-pill tq-pill-neutral">已停用</span>
                               </td>
-                              <td>{owner?.username ?? "成员"}</td>
-                              <td>{a.device}</td>
-                              <td>{a.harness}</td>
+                              <td data-label="成员">{owner?.username ?? "成员"}</td>
+                              <td data-label="设备">{a.device}</td>
+                              <td data-label="AI 工具">{a.harness}</td>
                             </tr>
                           );
                         })}

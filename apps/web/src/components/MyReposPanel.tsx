@@ -1,5 +1,7 @@
 "use client";
 
+import { usePathname } from "next/navigation";
+import { myReposPath } from "@/lib/routes";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Body1,
@@ -29,7 +31,6 @@ import {
   listRepoAllowlist,
   MIN_ROLE_META,
   MIN_ROLES,
-  PRECEDENCE_STEPS,
   removeRepoAllowlistEntry,
   REPO_STATUS_META,
   startRepoGithubApp,
@@ -70,6 +71,12 @@ export function MyReposPanel({
   defaultOpenBinder = false,
   onReposChanged
 }: MyReposPanelProps) {
+  const pathname = usePathname();
+  const requested = pathname.startsWith("/my-repos/")
+    ? pathname.slice("/my-repos/".length).split("/").map(part => {
+        try { return decodeURIComponent(part); } catch { return part; }
+      }).join("/")
+    : "";
   const [repos, setRepos] = useState<ManagedRepo[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -79,7 +86,12 @@ export function MyReposPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedId = requested
+    ? repos.find(repo => repo.fullName.toLowerCase() === requested.toLowerCase())?.projectId
+    : repos[0]?.projectId;
+  const selectRepo = (name?: string) => {
+    if (name !== requested) window.history.pushState(null, "", myReposPath(name));
+  };
   const [installUrl, setInstallUrl] = useState<string | null>(null);
 
   // Secondary/advanced manual ID fallback (collapsed by default; draft preserved on toggle)
@@ -129,16 +141,20 @@ export function MyReposPanel({
       setLoading(true);
       setError(null);
       try {
-        const res = await listMyRepos(
-          { limit: 20, ...(querySearch.trim() ? { search: querySearch.trim() } : {}) },
-          { token, signal }
-        );
-        setRepos(res.repos);
-        setNextCursor(res.nextCursor);
-        setSelectedId((prev) => {
-          if (prev && res.repos.some((r) => r.projectId === prev)) return prev;
-          return res.repos[0]?.projectId ?? null;
-        });
+        const rows: ManagedRepo[] = [];
+        let cursor: string | undefined;
+        do {
+          const query = requested || querySearch.trim();
+          const res = await listMyRepos(
+            { limit: 20, ...(query ? { search: query } : {}), ...(cursor ? { cursor } : {}) },
+            { token, signal }
+          );
+          if (signal?.aborted) return;
+          rows.push(...res.repos);
+          cursor = res.nextCursor ?? undefined;
+        } while (requested && cursor && !rows.some(r => r.fullName.toLowerCase() === requested.toLowerCase()));
+        setRepos(rows);
+        setNextCursor(cursor ?? null);
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
         setError(formatErrorForUser(err, [token]));
@@ -146,7 +162,7 @@ export function MyReposPanel({
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [token, search]
+    [token, search, requested]
   );
 
   useEffect(() => {
@@ -170,7 +186,7 @@ export function MyReposPanel({
             `已自动同步并接入 ${res.bound.length} 个仓库（${names}），你和仓库协作者可直接使用。`
           );
           await loadRepos(search);
-          setSelectedId(res.bound[0].projectId);
+          selectRepo(res.bound[0].repo);
           await onReposChanged();
         } else if (!options.silentIfEmpty) {
           if (res.alreadyBoundCount > 0) {
@@ -236,8 +252,10 @@ export function MyReposPanel({
     }
   }, [selectedRepo?.projectId, selectedRepo?.policy.minRole]);
 
+  const listRequest = useRef(0);
   const loadAllowlist = useCallback(
     async (targetProjectId: string, kind: ListKind, cursor?: string, append = false) => {
+      const request = ++listRequest.current;
       setLoadingEntries(true);
       try {
         const res = await listRepoAllowlist(
@@ -245,20 +263,23 @@ export function MyReposPanel({
           { listKind: kind, limit: 20, ...(cursor ? { cursor } : {}) },
           { token }
         );
+        if (request !== listRequest.current) return;
         setEntries((prev) => (append ? [...prev, ...res.entries] : res.entries));
         setEntriesCursor(res.nextCursor);
       } catch (err) {
         setError(formatErrorForUser(err, [token]));
       } finally {
-        setLoadingEntries(false);
+        if (request === listRequest.current) setLoadingEntries(false);
       }
     },
     [token]
   );
 
   useEffect(() => {
+    listRequest.current++;
+    setEntries([]);
+    setNewGithubId("");
     if (!selectedRepo) {
-      setEntries([]);
       setEntriesCursor(null);
       return;
     }
@@ -270,7 +291,7 @@ export function MyReposPanel({
     setLoadingMore(true);
     try {
       const res = await listMyRepos(
-        { limit: 20, cursor: nextCursor, ...(search.trim() ? { search: search.trim() } : {}) },
+        { limit: 20, cursor: nextCursor, ...(requested || search.trim() ? { search: requested || search.trim() } : {}) },
         { token }
       );
       setRepos((prev) => [...prev, ...res.repos]);
@@ -309,7 +330,8 @@ export function MyReposPanel({
       idempotencyRef.current.complete(actionKey);
       setNotice(`已成功绑定仓库 ${created.repo}，你可以继续配置访问规则。`);
       await loadRepos(search);
-      setSelectedId(created.projectId);
+      setShowManualBinder(false);
+      selectRepo(created.repo);
       await onReposChanged();
     } catch (err) {
       if (err instanceof TongqiApiError && err.code !== "INTERNAL") {
@@ -475,7 +497,7 @@ export function MyReposPanel({
               <span className="tq-pill tq-pill-neutral tq-tabular">{repos.length} 个可管理</span>
             </div>
             <Caption1 className="tq-secondary" style={{ lineHeight: 1.55 }}>
-              在 GitHub 安装同契应用到仓库后即自动完成初始化与协作者同步；仓库权限与站点中枢角色解耦，变更对网页和 MCP 即刻生效。
+              访问规则变更会立即影响网页和 MCP。
             </Caption1>
           </div>
 
@@ -492,10 +514,10 @@ export function MyReposPanel({
           </div>
         </div>
 
-        {canAddRepo ? (
+        {requested ? <Button style={{ alignSelf: "start" }} onClick={() => selectRepo()}>返回仓库列表</Button> : canAddRepo ? (
           <div className="tq-inner-surface tq-stack-sm" data-testid="auto-bind-repo-bar">
             <Body1 className="tq-secondary" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-              前往 GitHub 将同契应用安装到目标仓库后，系统会自动发现并接入仓库（无需手动填写安装 ID 和仓库 ID），协作者登录后即可看到并开始协作。
+              安装应用后返回此页，同契会自动同步仓库。
             </Body1>
             <div className="tq-row" style={{ gap: 8, flexWrap: "wrap" }}>
               {installUrl ? (
@@ -645,7 +667,7 @@ export function MyReposPanel({
       ) : null}
 
       {/* Managed Repos & Access Rules */}
-      <div className="tq-bento-grid">
+      <div className="tq-bento-grid" data-repo-detail={!!requested}>
         {/* Repo List Column */}
         <section className="tq-card tq-col-4 tq-stack-md" style={{ alignSelf: "start" }}>
           <div className="tq-row-between">
@@ -658,7 +680,7 @@ export function MyReposPanel({
             contentBefore={<Search16Regular aria-hidden="true" />}
             placeholder="搜索仓库名…"
             aria-label="搜索可管理仓库"
-            onChange={(_, d) => setSearch(d.value)}
+            onChange={(_, d) => { if (requested) selectRepo(); setSearch(d.value); }}
           />
 
           {loading ? (
@@ -683,7 +705,7 @@ export function MyReposPanel({
                     className="tq-task-row-btn"
                     data-testid="my-repo-item"
                     data-selected={selected ? "true" : "false"}
-                    onClick={() => setSelectedId(r.projectId)}
+                    disabled={busy} onClick={() => selectRepo(r.fullName)}
                   >
                     <div className="tq-row-between" style={{ width: "100%" }}>
                       <strong className="mono tq-text-main" style={{ fontSize: 13 }}>
@@ -726,7 +748,7 @@ export function MyReposPanel({
           {!selectedRepo ? (
             <div className="tq-inner-surface">
               <Body1 className="tq-muted" style={{ fontSize: 13.5 }}>
-                请先在左侧选择一个仓库，查看或修改访问规则与黑白名单。
+                {loading ? "正在获取仓库…" : requested ? "仓库不存在或不可管理。" : "请选择要管理的仓库。"}
               </Body1>
             </div>
           ) : (
@@ -749,34 +771,15 @@ export function MyReposPanel({
                 </span>
               </div>
 
-              {/* Explicit precedence banner per SPEC.md §4 */}
-              <div className="tq-inner-surface tq-stack-sm" data-testid="repo-precedence-banner">
-                <Caption1 className="tq-text-main" style={{ fontWeight: 600 }}>
-                  规则判定优先级（严格顺序）：黑名单 &gt; 白名单 &gt; 最低角色层级
-                </Caption1>
-                <div className="tq-precedence-flow">
-                  {PRECEDENCE_STEPS.map((step, idx) => (
-                    <div key={step.key} className="tq-precedence-step">
-                      <span
-                        className={`tq-pill ${
-                          step.key === "blacklist"
-                            ? "tq-pill-danger"
-                            : step.key === "whitelist"
-                              ? "tq-pill-success"
-                              : "tq-pill-info"
-                        }`}
-                      >
-                        {idx + 1}. {step.label}
-                      </span>
-                      <Caption1 className="tq-secondary" style={{ fontSize: 12 }}>
-                        {step.note}
-                      </Caption1>
-                    </div>
-                  ))}
-                </div>
-                <Caption1 className="tq-muted" style={{ lineHeight: 1.5 }}>
-                  仓库协作者权限与站点中枢角色解耦：<strong>仓库所有者/管理员始终保留管理访问</strong>（账号停用或仓库解绑/暂停除外）；非黑名单的 GitHub 仓库协作者默认自动放行，首次登录即可见（若设为「仅白名单可访问」则仅白名单和仓库管理员可见）；同时在黑名单和白名单中的普通协作者按黑名单拦截。
-                </Caption1>
+              <div className="tq-stack-xs" data-testid="repo-precedence-banner">
+                <strong>谁能进入这个仓库？</strong>
+                <span>黑名单 &gt; 白名单 &gt; 最低角色层级</span>
+                <span className="tq-secondary">仓库所有者和管理员优先。普通协作者不受最低角色限制，但黑名单和仅白名单仍生效。</span>
+                <details>
+                  <summary>查看完整规则</summary>
+                  账号必须启用，仓库必须已绑定且可用。除仓库所有者与管理员外，先拦截黑名单，再允许白名单。
+                  仅白名单模式下，其他账号无法进入。其余模式允许 GitHub 协作者，再按最低中枢角色判断。
+                </details>
               </div>
 
               {/* min_role setting */}

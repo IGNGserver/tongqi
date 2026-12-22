@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Body1,
   Body2,
@@ -116,6 +116,17 @@ export function TasksBoard({
     selectedTaskId ? "detail" : "list"
   );
 
+  const lastRow = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    setMobileView(selectedTaskId ? "detail" : "list");
+  }, [selectedTaskId]);
+
+  function backToList() {
+    setMobileView("list");
+    onSelectTask(null);
+    requestAnimationFrame(() => lastRow.current?.focus());
+  }
+
   // Start task form state
   const [newTitle, setNewTitle] = useState("");
   const [initScopeRepo, setInitScopeRepo] = useState(context.repos[0] ?? "");
@@ -218,7 +229,8 @@ export function TasksBoard({
 
   return (
     <div className="tq-stack-lg">
-      <Card className="tq-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 0 }}>
+      <Card className="tq-card tq-task-controls" data-detail={mobileView === "detail" && filteredTasks.length > 0}
+        style={{ padding: 16, display: "flex", flexDirection: "column", gap: 0 }}>
         <div className="tq-section-head">
           <div className="tq-row" style={{ flex: 1, minWidth: 220 }}>
             <Input
@@ -448,7 +460,8 @@ export function TasksBoard({
                     className="tq-task-row-btn"
                     data-selected={isSelected ? "true" : "false"}
                     aria-current={isSelected ? "true" : undefined}
-                    onClick={() => {
+                    onClick={(event) => {
+                      lastRow.current = event.currentTarget;
                       onSelectTask(task.taskId);
                       setMobileView("detail");
                     }}
@@ -522,7 +535,7 @@ export function TasksBoard({
                 nowMs={nowMs}
                 busy={busy}
                 hasActivePanelSession={hasActivePanelSession}
-                onBackMobile={() => setMobileView("list")}
+                onBackMobile={backToList}
                 onClaimTask={onClaimTask}
                 onHandoffTask={onHandoffTask}
                 onReportProgress={onReportProgress}

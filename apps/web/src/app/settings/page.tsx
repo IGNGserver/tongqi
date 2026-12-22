@@ -6,7 +6,7 @@ import { AuthGate, useAuthSession } from "@/components/shell/AuthGate";
 import { AppFrame } from "@/components/shell/AppFrame";
 import { UsageSettingsPanel } from "@/components/UsageSettingsPanel";
 import { useAuthorizedRepos } from "@/lib/repos-context";
-import { repoBasePath } from "@/lib/routes";
+import { repoTabPath } from "@/lib/routes";
 
 function SettingsContent() {
   const router = useRouter();
@@ -17,14 +17,9 @@ function SettingsContent() {
       <div className="tq-standalone-page">
         <UsageSettingsPanel
           token={auth.token}
-          onSelectProject={(projectId) => {
+          onOpenSessions={(projectId) => {
             const repo = repos.find((r) => r.projectId === projectId);
-            if (repo) router.push(repoBasePath(repo.fullName));
-          }}
-          onNavigate={(section) => {
-            if (section === "my-repos") router.push("/my-repos");
-            else if (section === "site-admin") router.push("/admin");
-            else router.push("/");
+            if (repo) router.push(repoTabPath(repo.fullName, "sessions"));
           }}
         />
       </div>

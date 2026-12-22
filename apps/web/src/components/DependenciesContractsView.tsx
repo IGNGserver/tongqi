@@ -171,11 +171,11 @@ export function DependenciesContractsView({
             <table className="tq-table">
               <thead>
                 <tr>
-                  <th>任务</th>
-                  <th>状态</th>
-                  <th>需先合并</th>
-                  <th>当前阻塞</th>
-                  <th>操作</th>
+                  <th scope="col">任务</th>
+                  <th scope="col">状态</th>
+                  <th scope="col">需先合并</th>
+                  <th scope="col">当前阻塞</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -187,7 +187,7 @@ export function DependenciesContractsView({
                     task.blockers.length === 0;
                   return (
                     <tr key={task.taskId}>
-                      <td>
+                      <td data-label="任务">
                         <Button
                           size="small"
                           appearance="transparent"
@@ -197,7 +197,7 @@ export function DependenciesContractsView({
                           {task.title}
                         </Button>
                       </td>
-                      <td>
+                      <td data-label="状态">
                         <div className="tq-row" style={{ gap: 6 }}>
                           <span className={progressPillClass(task.progress)}>
                             {PROGRESS_META[task.progress].label}
@@ -212,7 +212,7 @@ export function DependenciesContractsView({
                           </span>
                         </div>
                       </td>
-                      <td>
+                      <td data-label="需先合并">
                         {task.dependsOn.length === 0 ? (
                           <Caption1 className="tq-muted">无前置</Caption1>
                         ) : (
@@ -231,7 +231,7 @@ export function DependenciesContractsView({
                           </div>
                         )}
                       </td>
-                      <td>
+                      <td data-label="当前阻塞">
                         {task.blockers.length === 0 ? (
                           <span className="tq-pill tq-pill-success">可合并</span>
                         ) : (
@@ -244,7 +244,7 @@ export function DependenciesContractsView({
                           </div>
                         )}
                       </td>
-                      <td>
+                      <td data-label="操作">
                         {readyForMerge ? (
                           <Button
                             size="small"
@@ -421,6 +421,9 @@ export function DependenciesContractsView({
                       </Button>
                     ) : null}
                   </div>
+                  <details className="tq-details">
+                    <summary>查看变更与验证结果</summary>
+                    <div className="tq-stack-xs">
                   <Caption1 className="tq-secondary">
                     <strong>原来怎样：</strong>
                     {c.before}
@@ -441,6 +444,8 @@ export function DependenciesContractsView({
                     <strong>测试结果：</strong>
                     {c.evidence}
                   </Caption1>
+                    </div>
+                  </details>
                 </div>
               );
             })}

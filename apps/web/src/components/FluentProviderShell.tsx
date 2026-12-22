@@ -161,12 +161,30 @@ export function FluentProviderShell({ children }: { children: React.ReactNode })
     [preference, mode, setPreference, toggleTheme]
   );
 
+  const theme = useMemo(() => ({
+    ...(mode === "dark" ? tongqiDarkTheme : tongqiLightTheme),
+    fontFamilyBase: "var(--tq-font)",
+    colorNeutralForeground1: "var(--tq-text)",
+    colorNeutralForeground2: "var(--tq-text-secondary)",
+    colorNeutralForeground3: "var(--tq-text-muted)",
+    colorNeutralBackground1: "var(--tq-surface)",
+    colorNeutralBackground1Hover: "var(--tq-surface-hover)",
+    colorNeutralStroke1: "var(--tq-border-strong)",
+    colorBrandBackground: "var(--tq-accent)",
+    colorBrandBackgroundHover: "var(--tq-accent-hover)",
+    colorBrandBackgroundPressed: "var(--tq-accent)",
+    colorNeutralForegroundOnBrand: mode === "dark" ? "#121629" : "#fff",
+    colorStrokeFocus2: "var(--tq-focus)",
+    borderRadiusMedium: "6px",
+    borderRadiusLarge: "10px"
+  }), [mode]);
+
   return (
     <RendererProvider renderer={renderer}>
       <SSRProvider>
         <ThemeModeContext.Provider value={themeCtx}>
           <FluentProvider
-            theme={mode === "dark" ? tongqiDarkTheme : tongqiLightTheme}
+            theme={theme}
             style={{
               minHeight: "100vh",
               backgroundColor: "var(--tq-bg)",

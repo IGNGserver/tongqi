@@ -163,7 +163,7 @@ try {
   assert.equal(overlap.conflicts[0].level, "warn");
   await visible("导航面板");
   await nav("nav-messages");
-  await page.locator(".tq-composer-toggle").click();
+  await page.getByTestId("message-composer-toggle").click();
   await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).click();
   await page.getByTestId("message-task-select").click();
   await page.getByRole("listbox").getByRole("option", { name: "分页接口" }).first().click();
@@ -232,7 +232,7 @@ try {
   await nav("nav-admin");
   await page.getByTestId("admin-tab-members").click();
   await visible("zz/other");
-  assert.equal(await page.getByText("demo/atlas", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "demo/atlas", exact: true }).count(), 0);
   await page.getByTestId("sidebar-repo-demo/atlas").click();
   await page.waitForURL(/\/r\/demo\/atlas/);
   await visible("demo/atlas");

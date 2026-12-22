@@ -311,7 +311,7 @@ export function TaskInspector({
   }
 
   return (
-    <Card className="tq-card tq-stack-lg" style={{ padding: 20 }}>
+    <Card className="tq-card tq-stack-lg" style={{ padding: "0 0 16px" }}>
       <div className="tq-row-between" style={{ alignItems: "flex-start" }}>
         <div className="tq-stack-xs">
           {onBackMobile ? (

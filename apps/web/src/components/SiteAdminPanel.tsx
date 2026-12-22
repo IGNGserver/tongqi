@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Body1,
@@ -7,15 +9,12 @@ import {
   Caption1,
   Field,
   Input,
-  Subtitle2,
-  Tab,
-  TabList
+  Subtitle2
 } from "@fluentui/react-components";
 import {
   ArrowSync16Regular,
   LockClosed16Regular,
   Search16Regular,
-  ShieldCheckmark20Regular,
   Warning20Regular
 } from "@fluentui/react-icons";
 import {
@@ -47,22 +46,26 @@ import { AccessModePicker } from "./AccessModePicker";
 import { TqCombobox, TqDropdown } from "@/components/ui";
 
 interface SiteAdminPanelProps {
+  tab?: SiteTab;
   token: string;
   session: SessionInfo | null;
+  onTransfer?: (message: string) => void;
   onSessionRefresh: () => Promise<void>;
 }
 
-type SiteTab = "mode" | "users" | "migration" | "owner";
+type SiteTab = "overview" | "mode" | "users" | "migration" | "owner";
 
 export function SiteAdminPanel({
+  tab = "mode",
   token,
   session,
+  onTransfer,
   onSessionRefresh
 }: SiteAdminPanelProps) {
   const isOwner = Boolean(session?.capabilities.canManageSettings);
   const canManageSite = Boolean(session?.capabilities.canManageSite);
 
-  const [tab, setTab] = useState<SiteTab>("mode");
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -172,14 +175,14 @@ export function SiteAdminPanel({
     }
   }, [canManageSite, tab, isOwner, loadMode, loadUsers, loadMigration, loadSettings, loadTransferCandidates]);
 
-  if (!canManageSite) {
+  if (!canManageSite || (tab === "owner" && !isOwner)) {
     return (
       <section className="tq-card tq-stack-md" data-testid="panel-site-admin">
         <Subtitle2 as="h2" className="tq-text-main" style={{ margin: 0 }}>
           站点管理
         </Subtitle2>
         <div className="tq-callout tq-callout-warning">
-          只有「中枢管理员」或「站长」可以访问站点管理。
+          {tab === "owner" ? "仅站长可访问此设置。" : "只有中枢管理员或站长可以访问站点管理。"}
         </div>
       </section>
     );
@@ -361,10 +364,10 @@ export function SiteAdminPanel({
     setNotice(null);
     try {
       await transferSiteOwnership(candidate.userId, generateUuid(), { token });
-      setNotice(`已将站长身份转让给 ${display}。`);
+      (onTransfer ?? setNotice)(`已将站长身份转让给 ${display}。`);
       setTransferTargetId("");
-      setTab("mode");
       await onSessionRefresh();
+      router.replace("/admin/access");
     } catch (err) {
       setError(formatErrorForUser(err, [token]));
     } finally {
@@ -376,48 +379,17 @@ export function SiteAdminPanel({
 
   return (
     <div className="tq-stack-lg" data-testid="panel-site-admin">
-      <section className="tq-card tq-stack-md">
-        <div className="tq-row-between">
-          <div className="tq-stack-xs" style={{ gap: 2 }}>
-            <div className="tq-row">
-              <ShieldCheckmark20Regular style={{ color: "var(--tq-accent)" }} aria-hidden="true" />
-              <Subtitle2 as="h2" className="tq-text-main" style={{ margin: 0, fontSize: 18 }}>
-                站点管理
-              </Subtitle2>
-            </div>
-            <Caption1 className="tq-secondary">
-              管理站点访问模式、四种中枢角色（访客 / 普通用户 / 中枢管理员 / 站长）与迁移兼容状态。
-            </Caption1>
-          </div>
-          {session ? (
-            <span className={hubRolePillClass(session.user.hubRole)}>
-              {HUB_ROLE_META[session.user.hubRole].label}
-            </span>
-          ) : null}
-        </div>
-
-        <TabList
-          className="tq-tab-list"
-          selectedValue={tab}
-          onTabSelect={(_, d) => setTab(d.value as SiteTab)}
-          aria-label="站点管理分类"
-        >
-          <Tab value="mode" data-testid="site-tab-mode">
-            访问模式
-          </Tab>
-          <Tab value="users" data-testid="site-tab-users">
-            用户管理
-          </Tab>
-          <Tab value="migration" data-testid="site-tab-migration">
-            迁移与兼容
-          </Tab>
-          {isOwner ? (
-            <Tab value="owner" data-testid="site-tab-owner">
-              站长设置
-            </Tab>
-          ) : null}
-        </TabList>
-      </section>
+      {tab === "overview" && session && (
+        <section className="tq-stack-md">
+          <h2>{ACCESS_MODE_META[session.hubAccessMode].label}</h2>
+          <div className="tq-secondary">{ACCESS_MODE_META[session.hubAccessMode].newLoginSummary}。
+            {ACCESS_MODE_META[session.hubAccessMode].repoAddSummary}。</div>
+          <Link className="tq-link-inline" href="/admin/access">调整访问模式 →</Link>
+          <div className="tq-row">当前身份 · {HUB_ROLE_META[session.user.hubRole].label}</div>
+          <Link className="tq-link-inline" href="/admin/users">查找用户与调整角色 →</Link>
+          <Link className="tq-link-inline" href="/admin/audit">查看迁移进度与对账结果 →</Link>
+        </section>
+      )}
 
       {error ? (
         <div className="tq-callout tq-callout-danger tq-row-between" role="alert">
@@ -537,12 +509,12 @@ export function SiteAdminPanel({
               <table className="tq-table">
                 <thead>
                   <tr>
-                    <th>GitHub 账号</th>
-                    <th>中枢角色</th>
-                    <th>状态</th>
-                    <th>可用仓库</th>
-                    <th>最近登录</th>
-                    <th>操作</th>
+                    <th scope="col">GitHub 账号</th>
+                    <th scope="col">中枢角色</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">可用仓库</th>
+                    <th scope="col">最近登录</th>
+                    <th scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -550,7 +522,7 @@ export function SiteAdminPanel({
                     const isOwnerRow = u.hubRole === "owner";
                     return (
                       <tr key={u.userId} data-testid="site-user-row">
-                        <td>
+                        <td data-label="GitHub 账号">
                           <div className="tq-stack-xs" style={{ gap: 2 }}>
                             <strong className="tq-text-main">
                               {u.login ? `@${u.login}` : "未命名用户"}
@@ -558,7 +530,7 @@ export function SiteAdminPanel({
                             <Caption1 className="tq-muted tq-tabular">ID {u.githubId}</Caption1>
                           </div>
                         </td>
-                        <td>
+                        <td data-label="中枢角色">
                           {isOwnerRow ? (
                             <span
                               className={hubRolePillClass("owner")}
@@ -585,16 +557,16 @@ export function SiteAdminPanel({
                             />
                           )}
                         </td>
-                        <td>
+                        <td data-label="状态">
                           <span className={`tq-pill ${u.enabled ? "tq-pill-success" : "tq-pill-danger"}`}>
                             {u.enabled ? "正常" : "已停用"}
                           </span>
                         </td>
-                        <td className="tq-tabular">{u.authorizedRepoCount}</td>
-                        <td className="tq-tabular">
+                        <td data-label="可用仓库" className="tq-tabular">{u.authorizedRepoCount}</td>
+                        <td data-label="最近登录" className="tq-tabular">
                           {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString("zh-CN") : "—"}
                         </td>
-                        <td>
+                        <td data-label="操作">
                           {isOwnerRow ? (
                             <Caption1 className="tq-muted">不可停用</Caption1>
                           ) : (

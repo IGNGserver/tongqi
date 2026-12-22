@@ -42,13 +42,11 @@ import {
   TongqiApiError
 } from "@/lib/api";
 import { formatUtcTime } from "@/lib/presence";
-import type { NavSection } from "./OverviewPanel";
 import { TqCombobox, TqDropdown, TqSegmentedControl } from "@/components/ui";
 
 interface UsageSettingsPanelProps {
   token: string;
-  onSelectProject: (projectId: string) => void;
-  onNavigate: (section: NavSection) => void;
+  onOpenSessions: (projectId: string) => void;
 }
 
 type ExpiryOption = "never" | "7d" | "30d" | "90d";
@@ -61,8 +59,7 @@ function buildExpiresAt(opt: ExpiryOption): string | undefined {
 
 export function UsageSettingsPanel({
   token,
-  onSelectProject,
-  onNavigate
+  onOpenSessions
 }: UsageSettingsPanelProps) {
   const [usage, setUsage] = useState<RestResponse<"usage"> | null>(null);
   const [tokens, setTokens] = useState<McpTokenMetadata[]>([]);
@@ -74,7 +71,7 @@ export function UsageSettingsPanel({
   const [needsSessionProjectId, setNeedsSessionProjectId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Create form state
+  const [createOpen, setCreateOpen] = useState(false);
   const [label, setLabel] = useState("");
   const [scope, setScope] = useState<"user" | "repo">("user");
   const [projectId, setProjectId] = useState("");
@@ -202,6 +199,7 @@ export function UsageSettingsPanel({
         setCopiedMinted(false);
       }
       setLabel("");
+      setCreateOpen(false);
       setNotice("MCP 令牌已创建。请立即复制并妥善保存一次性明文令牌。");
       await loadUsage();
     } catch (err) {
@@ -304,132 +302,47 @@ export function UsageSettingsPanel({
 
   return (
     <div className="tq-stack-lg" data-testid="panel-usage">
-      <div className="tq-bento-grid">
-        {/* MCP Endpoint & Live Revocation Note */}
-        <section className="tq-card tq-col-7 tq-stack-md">
-          <div className="tq-row-between">
-            <div className="tq-row">
-              <PlugConnected20Regular style={{ color: "var(--tq-accent)" }} aria-hidden="true" />
-              <Subtitle2 as="h2" className="tq-text-main" style={{ margin: 0 }}>
-                MCP 接入地址
-              </Subtitle2>
-            </div>
-            <Button
-              size="small"
-              appearance="outline"
-              icon={<ArrowSync16Regular />}
-              disabled={loading}
-              onClick={() => void loadUsage()}
-            >
-              刷新
-            </Button>
-          </div>
-
-          <div className="tq-list-item-card">
-            <code className="mono tq-text-main" style={{ fontSize: 13.5 }} data-testid="mcp-endpoint-url">
-              {endpointUrl}
-            </code>
-            <Button
-              size="small"
-              appearance="outline"
-              icon={copiedEndpoint ? <Checkmark16Regular /> : <Copy16Regular />}
-              onClick={() => void copyText(endpointUrl, () => setCopiedEndpoint(true))}
-            >
-              {copiedEndpoint ? "已复制" : "复制地址"}
-            </Button>
-          </div>
-
-          <div className="tq-callout tq-callout-info">
-            <ShieldCheckmark20Regular aria-hidden="true" style={{ flexShrink: 0 }} />
-            <span>
-              <strong>每次调用实时鉴权</strong>：被加入黑名单、移出白名单、角色降级、停用账号或吊销令牌后，下一次 MCP 调用会立即被拦截，不依赖本地缓存或旧证明。
-            </span>
-          </div>
-
-          <div className="tq-row" style={{ gap: 8 }}>
-            <Button
-              size="small"
-              appearance="outline"
-              icon={<Key20Regular style={{ width: 16, height: 16 }} />}
-              disabled={busy}
-              onClick={() => void handleIssueCliCode()}
-            >
-              获取命令行一次性登录码
-            </Button>
-            <Caption1 className="tq-muted">
-              仅供本人使用，60 秒内兑换一次
-            </Caption1>
-          </div>
-
-          {cliCode ? (
-            <div className="tq-inner-surface tq-stack-sm">
-              <div className="tq-row-between">
-                <Caption1 className="tq-secondary">
-                  运行 <code className="mono">tongqi login --code-stdin</code> 兑换
-                </Caption1>
-                <span className="tq-pill tq-pill-warning tq-tabular">60s 有效</span>
-              </div>
-              <pre className="mono tq-code-box">{cliCode}</pre>
-              <div className="tq-row">
-                <Button
-                  size="small"
-                  appearance="outline"
-                  icon={copiedCli ? <Checkmark16Regular /> : <Copy16Regular />}
-                  onClick={() => void copyText(cliCode, () => setCopiedCli(true))}
-                >
-                  {copiedCli ? "已复制" : "复制登录码"}
-                </Button>
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  icon={<EyeOff16Regular />}
-                  onClick={() => setCliCode("")}
-                >
-                  隐藏
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </section>
-
-        {/* Effective Accessible Repos */}
-        <section className="tq-card tq-col-5 tq-stack-md">
-          <div className="tq-row-between">
+      <h1>使用设置</h1>
+      <section className="tq-card tq-stack-md">
+        <div className="tq-row-between">
+          <div className="tq-row">
+            <PlugConnected20Regular style={{ color: "var(--tq-accent)" }} aria-hidden="true" />
             <Subtitle2 as="h2" className="tq-text-main" style={{ margin: 0 }}>
-              MCP 当前可访问仓库
+              MCP 接入地址
             </Subtitle2>
-            <span className="tq-pill tq-pill-neutral tq-tabular">
-              {usage?.effectiveRepos.length ?? 0}
-            </span>
           </div>
+          <Button
+            size="small"
+            appearance="outline"
+            icon={<ArrowSync16Regular />}
+            disabled={loading}
+            onClick={() => void loadUsage()}
+          >
+            刷新
+          </Button>
+        </div>
 
-          {loading ? (
-            <div className="tq-stack-xs">
-              <div className="tq-skeleton tq-skeleton-line" style={{ width: "80%" }} />
-              <div className="tq-skeleton tq-skeleton-line" style={{ width: "65%" }} />
-            </div>
-          ) : !usage || usage.effectiveRepos.length === 0 ? (
-            <div className="tq-inner-surface">
-              <Body1 className="tq-muted" style={{ fontSize: 13 }}>
-                当前没有可经 MCP 访问的仓库。用户级令牌仍可提前创建，获授权后即可调用对应仓库。
-              </Body1>
-            </div>
-          ) : (
-            <div className="tq-stack-xs">
-              {usage.effectiveRepos.map((repo) => (
-                <div key={repo.projectId} className="tq-list-item-card">
-                  <span className="mono tq-text-main" style={{ fontSize: 13 }}>
-                    {repo.fullName}
-                  </span>
-                  <span className={accessReasonPillClass(repo.reason)}>
-                    {ACCESS_REASON_META[repo.reason].label}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
+        <div className="tq-list-item-card">
+          <code className="mono tq-text-main" style={{ fontSize: 13.5 }} data-testid="mcp-endpoint-url">
+            {endpointUrl}
+          </code>
+          <Button
+            size="small"
+            appearance="outline"
+            icon={copiedEndpoint ? <Checkmark16Regular /> : <Copy16Regular />}
+            onClick={() => void copyText(endpointUrl, () => setCopiedEndpoint(true))}
+          >
+            {copiedEndpoint ? "已复制" : "复制地址"}
+          </Button>
+        </div>
+
+        <div className="tq-callout tq-callout-info">
+          <ShieldCheckmark20Regular aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span>
+            <strong>每次调用实时鉴权</strong>：权限变更或令牌吊销后，下次调用立即生效。
+          </span>
+        </div>
+      </section>
 
       {/* One-time minted token banner */}
       {mintedToken ? (
@@ -477,8 +390,7 @@ export function UsageSettingsPanel({
                 size="small"
                 appearance="primary"
                 onClick={() => {
-                  onSelectProject(needsSessionProjectId);
-                  onNavigate("sessions");
+                  onOpenSessions(needsSessionProjectId);
                 }}
               >
                 前往开启协作会话
@@ -503,84 +415,94 @@ export function UsageSettingsPanel({
           <div className="tq-row">
             <Key20Regular style={{ color: "var(--tq-accent)" }} aria-hidden="true" />
             <Subtitle2 as="h2" className="tq-text-main" style={{ margin: 0 }}>
-              MCP 令牌管理
+              MCP 令牌管理 · {tokens.length}{nextCursor ? "+" : ""}
             </Subtitle2>
           </div>
-          <span className="tq-pill tq-pill-neutral tq-tabular">{tokens.length} 条记录</span>
+          <Button
+            data-testid="mcp-create-toggle"
+            appearance={createOpen || tokens.length ? "outline" : "primary"}
+            aria-expanded={createOpen}
+            disabled={busy}
+            onClick={() => setCreateOpen(!createOpen)}
+          >
+            {createOpen ? "收起表单" : "创建令牌"}
+          </Button>
         </div>
 
-        <form onSubmit={handleCreateToken} className="tq-inner-surface tq-stack-sm">
-          <div className="tq-form-row">
-            <Field label="令牌名称" required>
-              <Input
-                data-testid="mcp-token-label-input"
-                value={label}
-                maxLength={120}
-                placeholder="例如：MacBook Codex"
-                disabled={busy}
-                onChange={(_, d) => setLabel(d.value)}
-              />
-            </Field>
-            <Field label="作用域">
-              <TqSegmentedControl
-                testId="mcp-token-scope-select"
-                ariaLabel="令牌作用域"
-                value={scope}
-                disabled={busy}
-                onChange={(v) => setScope(v)}
-                options={[
-                  { value: "user", label: "用户级" },
-                  { value: "repo", label: "仓库级", disabled: !usage?.effectiveRepos.length }
-                ]}
-              />
-            </Field>
-            {scope === "repo" ? (
-              <Field label="目标仓库" required>
-                <TqCombobox
-                  ariaLabel="目标仓库"
-                  value={projectId}
-                  disabled={busy || !usage?.effectiveRepos.length}
-                  fullWidth
-                  searchPlaceholder="搜索仓库名…"
-                  onChange={setProjectId}
-                  options={(usage?.effectiveRepos ?? []).map((r) => ({
-                    value: r.projectId,
-                    label: r.fullName
-                  }))}
+        {createOpen && (
+          <form onSubmit={handleCreateToken} className="tq-inner-surface tq-stack-sm">
+            <div className="tq-form-row">
+              <Field label="令牌名称" required>
+                <Input
+                  data-testid="mcp-token-label-input"
+                  value={label}
+                  maxLength={120}
+                  placeholder="例如：MacBook Codex"
+                  disabled={busy}
+                  onChange={(_, d) => setLabel(d.value)}
                 />
               </Field>
-            ) : null}
-            <Field label="有效期">
-              <TqDropdown
-                ariaLabel="有效期"
-                value={expiry}
+              <Field label="作用域">
+                <TqSegmentedControl
+                  testId="mcp-token-scope-select"
+                  ariaLabel="令牌作用域"
+                  value={scope}
+                  disabled={busy}
+                  onChange={(v) => setScope(v)}
+                  options={[
+                    { value: "user", label: "用户级" },
+                    { value: "repo", label: "仓库级", disabled: !usage?.effectiveRepos.length }
+                  ]}
+                />
+              </Field>
+              {scope === "repo" ? (
+                <Field label="目标仓库" required>
+                  <TqCombobox
+                    ariaLabel="目标仓库"
+                    value={projectId}
+                    disabled={busy || !usage?.effectiveRepos.length}
+                    fullWidth
+                    searchPlaceholder="搜索仓库名…"
+                    onChange={setProjectId}
+                    options={(usage?.effectiveRepos ?? []).map((r) => ({
+                      value: r.projectId,
+                      label: r.fullName
+                    }))}
+                  />
+                </Field>
+              ) : null}
+              <Field label="有效期">
+                <TqDropdown
+                  ariaLabel="有效期"
+                  value={expiry}
+                  disabled={busy}
+                  fullWidth
+                  onChange={(v) => setExpiry(v as ExpiryOption)}
+                  options={[
+                    { value: "7d", label: "7 天" },
+                    { value: "30d", label: "30 天" },
+                    { value: "90d", label: "90 天" },
+                    { value: "never", label: "永不过期" }
+                  ]}
+                />
+              </Field>
+            </div>
+            <Caption1 className="tq-muted">
+              仓库级令牌签发前需先在「在线设备」开启该仓库的有效协作会话；用户级令牌可直接创建并用于只读发现。
+            </Caption1>
+            <div>
+              <Button
+                type="submit"
+                appearance="primary"
+                data-testid="create-mcp-token-btn"
+                icon={<Key20Regular style={{ width: 16, height: 16 }} />}
                 disabled={busy}
-                fullWidth
-                onChange={(v) => setExpiry(v as ExpiryOption)}
-                options={[
-                  { value: "7d", label: "7 天" },
-                  { value: "30d", label: "30 天" },
-                  { value: "90d", label: "90 天" },
-                  { value: "never", label: "永不过期" }
-                ]}
-              />
-            </Field>
-          </div>
-          <Caption1 className="tq-muted">
-            仓库级令牌签发前需先在「在线设备」开启该仓库的有效协作会话；用户级令牌可直接创建并用于只读发现。
-          </Caption1>
-          <div>
-            <Button
-              type="submit"
-              appearance="primary"
-              data-testid="create-mcp-token-btn"
-              icon={<Key20Regular style={{ width: 16, height: 16 }} />}
-              disabled={busy}
-            >
-              创建 MCP 令牌
-            </Button>
-          </div>
-        </form>
+              >
+                创建 MCP 令牌
+              </Button>
+            </div>
+          </form>
+        )}
 
         {loading ? (
           <div className="tq-stack-xs">
@@ -596,13 +518,13 @@ export function UsageSettingsPanel({
             <table className="tq-table">
               <thead>
                 <tr>
-                  <th>名称</th>
-                  <th>作用域</th>
-                  <th>状态</th>
-                  <th>创建时间</th>
-                  <th>最近使用</th>
-                  <th>到期时间</th>
-                  <th>操作</th>
+                  <th scope="col">名称</th>
+                  <th scope="col">作用域</th>
+                  <th scope="col">状态</th>
+                  <th scope="col">创建时间</th>
+                  <th scope="col">最近使用</th>
+                  <th scope="col">到期时间</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -610,27 +532,27 @@ export function UsageSettingsPanel({
                   const st = tokenStatus(t);
                   return (
                     <tr key={t.tokenId} data-testid="mcp-token-row">
-                      <td>
+                      <td data-label="名称">
                         <strong className="tq-text-main">{t.label}</strong>
                       </td>
-                      <td>
+                      <td data-label="作用域">
                         <span className={`tq-pill ${t.scope === "user" ? "tq-pill-brand" : "tq-pill-info"}`}>
                           {t.scope === "user"
                             ? "用户级"
                             : repoNameById.get(t.projectId ?? "") ?? "仓库级"}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="状态">
                         <span className={st.pill}>{st.label}</span>
                       </td>
-                      <td className="tq-tabular">{formatUtcTime(t.createdAt)}</td>
-                      <td className="tq-tabular">
+                      <td data-label="创建时间" className="tq-tabular">{formatUtcTime(t.createdAt)}</td>
+                      <td data-label="最近使用" className="tq-tabular">
                         {t.lastUsedAt ? formatUtcTime(t.lastUsedAt) : "未使用"}
                       </td>
-                      <td className="tq-tabular">
+                      <td data-label="到期时间" className="tq-tabular">
                         {t.expiresAt ? formatUtcTime(t.expiresAt) : "永不过期"}
                       </td>
-                      <td>
+                      <td data-label="操作">
                         {!t.revoked ? (
                           <div className="tq-row" style={{ gap: 6, flexWrap: "nowrap" }}>
                             {st.active ? (
@@ -681,6 +603,93 @@ export function UsageSettingsPanel({
           </div>
         ) : null}
       </section>
+
+      <section className="tq-card tq-stack-md">
+        <div className="tq-row-between">
+          <Subtitle2 as="h2" className="tq-text-main" style={{ margin: 0 }}>
+            MCP 当前可访问仓库
+          </Subtitle2>
+          <span className="tq-pill tq-pill-neutral tq-tabular">
+            {usage?.effectiveRepos.length ?? 0}
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="tq-stack-xs">
+            <div className="tq-skeleton tq-skeleton-line" style={{ width: "80%" }} />
+            <div className="tq-skeleton tq-skeleton-line" style={{ width: "65%" }} />
+          </div>
+        ) : !usage || usage.effectiveRepos.length === 0 ? (
+          <div className="tq-inner-surface">
+            <Body1 className="tq-muted" style={{ fontSize: 13 }}>
+              当前没有可经 MCP 访问的仓库。用户级令牌仍可提前创建，获授权后即可调用对应仓库。
+            </Body1>
+          </div>
+        ) : (
+          <div className="tq-stack-xs">
+            {usage.effectiveRepos.map((repo) => (
+              <div key={repo.projectId} className="tq-list-item-card">
+                <span className="mono tq-text-main" style={{ fontSize: 13 }}>
+                  {repo.fullName}
+                </span>
+                <span className={accessReasonPillClass(repo.reason)}>
+                  {ACCESS_REASON_META[repo.reason].label}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <details className="tq-card">
+        <summary>命令行登录</summary>
+        <div className="tq-stack-sm">
+          <div className="tq-row" style={{ gap: 8 }}>
+            <Button
+              size="small"
+              appearance="outline"
+              icon={<Key20Regular style={{ width: 16, height: 16 }} />}
+              disabled={busy}
+              onClick={() => void handleIssueCliCode()}
+            >
+              获取命令行一次性登录码
+            </Button>
+            <Caption1 className="tq-muted">
+              仅供本人使用，60 秒内兑换一次
+            </Caption1>
+          </div>
+
+          {cliCode ? (
+            <div className="tq-inner-surface tq-stack-sm">
+              <div className="tq-row-between">
+                <Caption1 className="tq-secondary">
+                  运行 <code className="mono">tongqi login --code-stdin</code> 兑换
+                </Caption1>
+                <span className="tq-pill tq-pill-warning tq-tabular">60s 有效</span>
+              </div>
+              <pre className="mono tq-code-box">{cliCode}</pre>
+              <div className="tq-row">
+                <Button
+                  size="small"
+                  appearance="outline"
+                  icon={copiedCli ? <Checkmark16Regular /> : <Copy16Regular />}
+                  onClick={() => void copyText(cliCode, () => setCopiedCli(true))}
+                >
+                  {copiedCli ? "已复制" : "复制登录码"}
+                </Button>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<EyeOff16Regular />}
+                  onClick={() => setCliCode("")}
+                >
+                  隐藏
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </details>
     </div>
   );
 }

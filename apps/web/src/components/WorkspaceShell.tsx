@@ -1481,11 +1481,11 @@ export function WorkspaceShell({ auth, onAuthExpired, onSignOut }: WorkspaceShel
           ) : nav === "usage" ? (
             <UsageSettingsPanel
               token={auth.token}
-              onSelectProject={(projectId) => {
+              onOpenSessions={(projectId) => {
                 setSelectedProjectId(projectId);
                 setSelectedTaskId(null);
+                setNav("sessions");
               }}
-              onNavigate={setNav}
             />
           ) : nav === "my-repos" ? (
             <MyReposPanel
