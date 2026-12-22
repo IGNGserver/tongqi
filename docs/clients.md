@@ -1,8 +1,150 @@
-# 从两个 Git 工作区协作
+# 客户端接入指南
+
+同契支持两种接入方式：
+
+- **HTTP 直连（推荐起步）**：只需在 Web 创建 MCP 令牌并复制配置片段，无需安装本地 CLI。适合查询上下文、任务和冲突状态。
+- **CLI stdio + Git 钩子（进阶协作）**：适合认领任务和提交代码。`post-commit` 会自动记录改动路径，心跳每 30 秒续期一次，租约有效期为 90 秒。
+
+> 支持 `instructions` 的同契版本会在 MCP 初始化时自动下发协作说明（源文件见 [`integrations/shared/instructions.md`](../integrations/shared/instructions.md)）。如需项目级补充约定，可写入仓库根目录的 `AGENTS.md`。
+
+## 快速接入（HTTP 直连）
+
+四步完成接入：
+
+1. **打开「使用设置」**：用 GitHub 登录同契 Web 控制台，确认顶部显示的 MCP 端点地址（形如 `https://<host>/mcp`）。
+2. **创建 MCP 令牌**：在「令牌管理」选择作用域并创建令牌：
+   - **用户级**：可直接创建，用于查询你有权访问的仓库。
+   - **仓库级**：签发或轮换前，需先在目标仓库的「在线设备」点击「开启协作」，并在最近一次心跳后 90 秒内完成创建（也可在已登录并选好项目的 CLI 运行 `tongqi session open --device local --harness Codex`）。
+3. **保存环境变量**：一次性明文令牌仅显示一次，隐藏或离开页面后无法再查看。将其存入客户端环境变量 `TONGQI_MCP_TOKEN`，**不要**将明文写入配置文件或提交到 Git。
+4. **复制下方片段并验证**：在 Web 的 **快速接入 · Quick Connect** 面板切换标签即可复制对应配置，或使用下列模板（将 `https://<host>` 替换为你的同契地址）。
+
+### Codex（`config.toml`）
+
+```toml
+[mcp_servers.tongqi]
+url = "https://<host>/mcp"
+bearer_token_env_var = "TONGQI_MCP_TOKEN"
+```
+
+### OpenCode（`opencode.json`）
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "tongqi": {
+        "type": "remote",
+        "url": "https://<host>/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:TONGQI_MCP_TOKEN}"
+        }
+      }
+    }
+  }
+}
+```
+
+> 沿用旧版 OpenCode 配置格式时，将 `tongqi` 从 `mcp.servers` 移到 `mcp` 下。
+
+### DSH（Cordis YAML）
+
+```yaml
+- id: mcp-tongqi
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: tongqi
+    transport: streamable-http
+    url: "https://<host>/mcp"
+    expandTemplates: true
+    headers:
+      Authorization: 'Bearer ${credential:TONGQI_MCP_TOKEN}'
+```
+
+> 需启用 DSH 本地凭据提供方以读取环境变量 `TONGQI_MCP_TOKEN`。
+
+### 验证连通性（`curl`）
+
+在已设置 `TONGQI_MCP_TOKEN` 的终端运行以下命令（通过 stdin 传入请求头，避免明文出现在进程参数中）：
+
+```bash
+set +x
+curl -q -sS 'https://<host>/mcp' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"quick-connect","version":"1"}}}' \
+  -w '\nHTTP %{http_code}\n' -H @- <<EOF
+Authorization: Bearer $TONGQI_MCP_TOKEN
+EOF
+```
+
+返回 `HTTP 200` 且响应中包含 `result.serverInfo.name` 为 `"tongqi"` 即表示接入成功。
+
+## 常见错误与恢复
+
+| 错误 / 状态码 | 含义 | 处理步骤 |
+| --- | --- | --- |
+| `HTTP 401` | 缺少或无效的 `Authorization` Bearer 令牌 | 确认环境变量 `TONGQI_MCP_TOKEN` 已导出且客户端已重启；检查是否误带多余引号或空格。 |
+| `-32001`（已吊销） | 令牌已被轮换或吊销 | 在 Web「使用设置 → 令牌管理」创建新令牌，更新 `TONGQI_MCP_TOKEN` 后重启客户端。 |
+| `-32002`（已过期） | 凭据或会话已过期 | 更换为新签发令牌或重新打开协作会话。 |
+| `-32010`（账号停用） | 同契账号已被管理员停用 | 联系站点管理员恢复账号状态。 |
+| `-32020`（仓库不可用） | 目标仓库不存在、未绑定或无权访问 | 在「我的仓库」确认仓库已绑定，并核对 GitHub 协作者权限或白名单。 |
+| `-32030` / `-32031` / `-32032` | 访问被撤销、命中黑名单或角色不足 | 核对令牌作用域（用户级 vs 仓库级）、仓库 `min_role` 与白名单/黑名单规则（见[访问模式文档](access-model.md)）。 |
+| `-32040`（需要会话） | 当前操作需要活跃协作会话 | 在目标仓库「在线设备」点击「开启协作」，或在 CLI 运行 `tongqi session open --device local --harness Codex`，保持心跳后在 90 秒租约窗口内重试。 |
+
+## 可选进阶：CLI stdio + Git 钩子
+
+需要自动 `post-commit` 改动路径上报、独立会话隔离或 90 秒租约心跳时，使用本地 CLI stdio 模式。
+
+### 客户端 stdio 配置
+
+**Codex（`config.toml`）**
+
+```toml
+[mcp_servers.tongqi]
+command = "tongqi"
+args = ["mcp"]
+env = { TONGQI_URL = "https://<host>" }
+env_vars = ["TONGQI_STATE_DIR", "TONGQI_SESSION"]
+```
+
+**OpenCode（`opencode.json`）**
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "tongqi": {
+        "type": "local",
+        "command": ["tongqi", "mcp"],
+        "environment": {
+          "TONGQI_URL": "https://<host>"
+        }
+      }
+    }
+  }
+}
+```
+
+**DSH（Cordis YAML）**
+
+```yaml
+- id: mcp-tongqi
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: tongqi
+    transport: stdio
+    command: tongqi
+    args: ["mcp"]
+    env:
+      TONGQI_URL: "https://<host>"
+```
+
+### 从两个 Git 工作区协作
 
 先按 [README](../README.md) 在隔离环境启动同契。每位成员使用自己的 OS 账号、Git 工作区和同契账号。下面使用 Bash 和 Node 24，示例仓库为虚构的 `fixture/atlas`。首次验证只在一次性仓库操作。Hub 不持有模型密钥，不会替成员执行 Git 或操作 GitHub。
 
-## 登录与项目
+#### 登录与项目
 
 两位成员先各自在同契源码根目录执行前两行。将 CHECKOUT 设为各自的合成工作区绝对路径，再进入该目录。使用 Web 同源入口，默认环回端口为 3000。远端访问需使用受控的 HTTPS 网关和支持 Upgrade 的 WebSocket 代理。
 
@@ -36,7 +178,7 @@ unset code
 
 **4. 选择项目。** 两位成员分别执行 `tongqi projects` 与 `tongqi project use <projectId>`（如有重名或同名项目，用项目 ID；示例项目 `fixture/atlas` 由绑定生成）。两边均用 `tongqi context --json` 核对 `project.projectId`、角色和仓库；访问被拒绝时先确认站点模式、站点角色、仓库策略/白名单以及 GitHub 协作者关系。
 
-## 独立会话与 Git 报备
+#### 独立会话与 Git 报备
 
 所有者执行以下命令，开发者把设备与 Harness 分别改为 `lab-b` 和 `DSH`。每个设备与 Harness 组合只需签发一次 Agent。每个对话必须新开会话。会话、Agent 和登录各有独立凭据。默认写在 Git 元数据目录内的 tongqi 子目录。用 TONGQI_STATE_DIR 覆盖时，指定工作区外的私有目录，每个账号和 Hub 单独使用。不能将目录或配置片段提交到 Git。
 
@@ -73,7 +215,7 @@ tongqi task progress --progress testing --note 联调中
 - `tongqi watch --ws` 首次从当前快照开始，已有会话游标时从上次读取处继续。用 `--after 0` 从头查看可见事件。updates 和 watch 共享该会话的读取位置，避免同时运行多个消费者。断线后用 `tongqi recover --json` 先心跳再核对任务，再用 `tongqi updates` 读取遗漏。超过 90 秒的预约不可自动恢复，确认状态后再手动认领。
 - 完成后 `kill "$heartbeat_pid"`，再 `unset TONGQI_SESSION`。人类终端可用 `tongqi agent revoke` 加 Agent ID 撤销整个 Agent 及其会话。使用 `tongqi logout` 注销当前用户登录及其派生的人类会话。独立 Agent 授权保留至撤销。断网登出无法确认时需联网重试。
 
-## Harness
+#### Harness 片段渲染
 
 固定会话后运行 `tongqi integration render codex --json`，或将 codex 换为 dsh、opencode。取返回的 snippet 字符串，放到该对话独占的临时配置。固定会话片段配合同一会话的心跳使用。另一种方式是用 `tongqi session run` 新开会话并托管心跳，此时必须让 Harness 把进程中的 TONGQI_SESSION 传给 MCP 子进程，禁止再配置旧的固定 ID。
 

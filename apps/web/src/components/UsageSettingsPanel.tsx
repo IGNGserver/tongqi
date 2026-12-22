@@ -42,6 +42,7 @@ import {
   TongqiApiError
 } from "@/lib/api";
 import { formatUtcTime } from "@/lib/presence";
+import { McpQuickConnectPanel, RepoSessionHint } from "./McpQuickConnectPanel";
 import { TqCombobox, TqDropdown, TqSegmentedControl } from "@/components/ui";
 
 interface UsageSettingsPanelProps {
@@ -83,6 +84,7 @@ export function UsageSettingsPanel({
     token: string;
     scope: "user" | "repo";
   } | null>(null);
+  const bannerRef = useRef<HTMLElement>(null);
   const [copiedMinted, setCopiedMinted] = useState(false);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
 
@@ -140,6 +142,10 @@ export function UsageSettingsPanel({
     const timer = setTimeout(() => setCliCode(""), 60_000);
     return () => clearTimeout(timer);
   }, [cliCode]);
+
+  useEffect(() => {
+    if (mintedToken) bannerRef.current?.scrollIntoView({ block: "nearest" });
+  }, [mintedToken]);
 
   useEffect(() => {
     if (!copiedMinted) return;
@@ -200,7 +206,7 @@ export function UsageSettingsPanel({
       }
       setLabel("");
       setCreateOpen(false);
-      setNotice("MCP 令牌已创建。请立即复制并妥善保存一次性明文令牌。");
+      setNotice("MCP 令牌已创建。");
       await loadUsage();
     } catch (err) {
       if (err instanceof TongqiApiError && err.code !== "INTERNAL") {
@@ -222,6 +228,7 @@ export function UsageSettingsPanel({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setNeedsSessionProjectId(null);
     const requestId = idempotencyRef.current.getRequestId(`rotate:${target.tokenId}`, { tokenId: target.tokenId });
     try {
       const res = await rotateMcpToken(target.tokenId, requestId, { token });
@@ -236,6 +243,9 @@ export function UsageSettingsPanel({
       if (err instanceof TongqiApiError && err.code !== "INTERNAL") {
         idempotencyRef.current.complete(`rotate:${target.tokenId}`);
       }
+      if (err instanceof TongqiApiError && err.code === "MCP_SESSION_REQUIRED") {
+        setNeedsSessionProjectId(target.projectId);
+      }
       setError(formatErrorForUser(err, [token]));
     } finally {
       setBusy(false);
@@ -249,6 +259,7 @@ export function UsageSettingsPanel({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setNeedsSessionProjectId(null);
     const requestId = idempotencyRef.current.getRequestId(`revoke:${target.tokenId}`, { tokenId: target.tokenId });
     try {
       await revokeMcpToken(target.tokenId, requestId, { token });
@@ -346,11 +357,11 @@ export function UsageSettingsPanel({
 
       {/* One-time minted token banner */}
       {mintedToken ? (
-        <section className="tq-card tq-stack-sm" style={{ borderColor: "var(--tq-pill-warning-fg)" }}>
+        <section ref={bannerRef} className="tq-card tq-stack-sm" style={{ borderColor: "var(--tq-pill-warning-fg)" }}>
           <MessageBar intent="warning" role="alert">
             <MessageBarBody>
               <MessageBarTitle>一次性 MCP 令牌（仅显示这一次）</MessageBarTitle>
-              作用域：<strong>{mintedToken.scope === "user" ? "用户级" : "仓库级"}</strong>。离开此页或隐藏后将无法再次查看明文，请立即保存到客户端配置。
+              作用域：<strong>{mintedToken.scope === "user" ? "用户级" : "仓库级"}</strong>。请将令牌设为环境变量 <code>TONGQI_MCP_TOKEN</code>，不要写入配置文件。隐藏或离开后无法再次查看。
             </MessageBarBody>
           </MessageBar>
           <div className="tq-inner-surface tq-row" style={{ gap: 10 }}>
@@ -381,25 +392,20 @@ export function UsageSettingsPanel({
         </section>
       ) : null}
 
+      {usage && <McpQuickConnectPanel endpoint={endpointUrl} />}
+
       {error ? (
         <div className="tq-callout tq-callout-danger tq-row-between" role="alert">
-          <span>{error}</span>
-          <div className="tq-row">
-            {needsSessionProjectId ? (
-              <Button
-                size="small"
-                appearance="primary"
-                onClick={() => {
-                  onOpenSessions(needsSessionProjectId);
-                }}
-              >
-                前往开启协作会话
+          {needsSessionProjectId ? (
+            <RepoSessionHint onOpen={() => onOpenSessions(needsSessionProjectId)} />
+          ) : (
+            <>
+              <span>{error}</span>
+              <Button size="small" appearance="outline" onClick={() => void loadUsage()}>
+                重试
               </Button>
-            ) : null}
-            <Button size="small" appearance="outline" onClick={() => void loadUsage()}>
-              重试
-            </Button>
-          </div>
+            </>
+          )}
         </div>
       ) : null}
 
@@ -410,7 +416,7 @@ export function UsageSettingsPanel({
       ) : null}
 
       {/* Token management */}
-      <section className="tq-card tq-stack-md">
+      <section id="mcp-tokens" className="tq-card tq-stack-md">
         <div className="tq-row-between">
           <div className="tq-row">
             <Key20Regular style={{ color: "var(--tq-accent)" }} aria-hidden="true" />
@@ -448,7 +454,7 @@ export function UsageSettingsPanel({
                   ariaLabel="令牌作用域"
                   value={scope}
                   disabled={busy}
-                  onChange={(v) => setScope(v)}
+                  onChange={(v) => { setScope(v); setNeedsSessionProjectId(null); setError(null); }}
                   options={[
                     { value: "user", label: "用户级" },
                     { value: "repo", label: "仓库级", disabled: !usage?.effectiveRepos.length }
@@ -463,7 +469,7 @@ export function UsageSettingsPanel({
                     disabled={busy || !usage?.effectiveRepos.length}
                     fullWidth
                     searchPlaceholder="搜索仓库名…"
-                    onChange={setProjectId}
+                    onChange={(v) => { setProjectId(v); setNeedsSessionProjectId(null); setError(null); }}
                     options={(usage?.effectiveRepos ?? []).map((r) => ({
                       value: r.projectId,
                       label: r.fullName
@@ -487,9 +493,13 @@ export function UsageSettingsPanel({
                 />
               </Field>
             </div>
-            <Caption1 className="tq-muted">
-              仓库级令牌签发前需先在「在线设备」开启该仓库的有效协作会话；用户级令牌可直接创建并用于只读发现。
-            </Caption1>
+            {scope === "repo" ? (
+              !needsSessionProjectId && <RepoSessionHint onOpen={() => onOpenSessions(projectId)} />
+            ) : (
+              <Caption1 className="tq-muted">
+                用户级令牌可直接创建，用于查询有权访问的仓库。只连接一个仓库时可选择仓库级。
+              </Caption1>
+            )}
             <div>
               <Button
                 type="submit"
