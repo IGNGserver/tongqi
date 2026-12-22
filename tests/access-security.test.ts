@@ -465,7 +465,7 @@ test("REST token lifecycle enforces ownership, human-only auth, session and repo
   for (const plain of [utok.data.token, rotated.data.token, goodRepo.data.token, activeToken.data.token, freshToken.data.token, expiring.data.token]) {
     assertClean("hub_access_audit", auditText, [plain, sha256(plain)]);
   }
-  const repoCreate = audit.find((row) => row.operation === "mcp.createToken" && row.project_id === w.other.projectId);
+  const repoCreate = audit.find((row) => row.operation === "mcp.createToken" && row.project_id === w.other.projectId && row.detail.after === goodRepo.data.tokenId);
   assert.ok(repoCreate && repoCreate.actor_user_id === w.user.userId);
   assert.equal(repoCreate.detail.scope, "repo");
   assert.equal(repoCreate.detail.after, goodRepo.data.tokenId);

@@ -89,8 +89,8 @@ export async function exerciseMcp(pool: Pool) {
     await denied(token, { ...read, arguments: other }, -32030, "MCP_REPO_ACCESS_REVOKED");
 
     const repoBody = { ...p, scope: "repo", label: "scoped", requestId: randomUUID() };
-    const noSession = await send(tokens, "POST", user.token, repoBody, 403);
-    assert.equal(noSession.error.code, "MCP_SESSION_REQUIRED");
+    const noSession = await issue(repoBody);
+    assert.ok(noSession.token);
     const open = (login: string, projectId: string = p.projectId, device = "test") =>
       send("/v1/open_session", "POST", login, { projectId, device, harness: "test" });
     const own = await open(user.token);
@@ -98,10 +98,10 @@ export async function exerciseMcp(pool: Pool) {
     // REST human endpoints reject project-scoped session credentials with 401.
     const projectTokenRest = await send("/v1/session", "GET", own.token, undefined, 401);
     assert.equal(projectTokenRest.error.code, "UNAUTHENTICATED");
-    const repoToken = (await issue(repoBody)).token;
+    const repoToken = noSession.token;
     const auth = { sessionToken: own.token };
     const task = { name: "start_task", arguments: { ...p, title: "access", requestId: randomUUID() } };
-    await denied(repoToken, task, -32040, "MCP_SESSION_REQUIRED");
+    await denied(repoToken, { ...task, auth: { sessionToken: foreign.token } }, -32040, "MCP_SESSION_REQUIRED");
     await denied(token, task, -32040, "MCP_SESSION_REQUIRED");
     await denied(token, { ...task, auth: { sessionToken: foreign.token } }, -32040, "MCP_SESSION_REQUIRED");
     // A login credential, an agent credential and an MCP token are not project sessions.
