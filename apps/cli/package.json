@@ -8,8 +8,9 @@
     "node": ">=24"
   },
   "bin": {
-    "tongqi": "./bin/tongqi.mjs"
+    "tongqi": "bin/tongqi.mjs"
   },
+  "files": ["bin/tongqi.mjs", "src"],
   "scripts": {
     "test": "node --test ../../tests/adapters/*.test.ts",
     "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json --noEmit"

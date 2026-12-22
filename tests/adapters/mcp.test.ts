@@ -230,3 +230,117 @@ test("MCP auth failure discards the session credential, replies with a clear JSO
   assert.match(response.error.message, /UNAUTHENTICATED/);
   assert.equal((result.stdout + result.stderr).includes(token), false);
 });
+
+test("MCP HTTP 200 JSON-RPC -32001..-32040 errors emit hints and only discard local credentials on -32001/-32002", async (t) => {
+  const { createServer } = await import("node:http");
+  const server = createServer((req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => { body += chunk; });
+    req.on("end", () => {
+      const parsed = JSON.parse(body) as { id?: number; params?: { code?: number } };
+      const code = parsed.params?.code ?? -32030;
+      const auth = req.headers.authorization ?? "";
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        jsonrpc: "2.0",
+        id: parsed.id ?? null,
+        error: { code, message: `hub error echoing ${auth}` },
+      }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const mockUrl = `http://127.0.0.1:${addr.port}`;
+
+  // Non-fatal scoped errors (-32010, -32020, -32030, -32031, -32032, -32040, -32025) preserve credentials
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const repoInfo = initTempRepo();
+  t.after(() => repoInfo.cleanup());
+  const ob = await onboard(hub, repoInfo.repo);
+  const sessionFile = `${ob.stateDir}/sessions/${ob.sessionId}.json`;
+  const sessionToken = readStateJson<{ token: string }>(ob.stateDir, `sessions/${ob.sessionId}.json`).token;
+  // Re-point session credential baseUrl to mockUrl via direct token test for non-fatal codes
+  const scopedToken = "tok_direct_scoped_secret_12345";
+  const nonFatalCodes = [-32010, -32020, -32030, -32031, -32032, -32040, -32025];
+  const envResult = await new Promise<McpRunResult>((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [CLI_PATH, "mcp", "--token-env", "TEST_MCP_TOKEN", "--url", mockUrl], {
+      cwd: repoInfo.repo,
+      env: { ...cleanEnv(), TEST_MCP_TOKEN: scopedToken },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (c: string) => { stdout += c; });
+    child.stderr.on("data", (c: string) => { stderr += c; });
+    child.on("error", reject);
+    child.on("close", (code) => resolvePromise({ code: code ?? 1, stdout, stderr }));
+    child.stdin.end(
+      nonFatalCodes.map((code, i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/list", params: { code } })).join("\n") + "\n",
+    );
+  });
+  assert.equal(envResult.code, 0, envResult.stderr);
+  assert.match(envResult.stderr, /JSON-RPC -32010:.*account disabled/);
+  assert.match(envResult.stderr, /JSON-RPC -32020:.*repository unavailable/);
+  assert.match(envResult.stderr, /JSON-RPC -32030:.*access revoked/);
+  assert.match(envResult.stderr, /JSON-RPC -32031:.*blocked/);
+  assert.match(envResult.stderr, /JSON-RPC -32032:.*insufficient role/);
+  assert.match(envResult.stderr, /JSON-RPC -32040:.*session required/);
+  assert.match(envResult.stderr, /JSON-RPC -32025:.*check the MCP token scope/);
+  assert.equal((envResult.stdout + envResult.stderr).includes(scopedToken), false, "token must be redacted even if echoed");
+  assert.match(envResult.stdout, /\[redacted\]/);
+  assert.equal(existsSync(sessionFile), true, "unrelated session credential must remain untouched in direct mode");
+
+  // Direct --token-stdin mode handles -32001 by exiting 3 without touching session files
+  const stdinResult = await new Promise<McpRunResult>((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [CLI_PATH, "mcp", "--token-stdin", "--url", mockUrl], {
+      cwd: repoInfo.repo,
+      env: cleanEnv(),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (c: string) => { stdout += c; });
+    child.stderr.on("data", (c: string) => { stderr += c; });
+    child.on("error", reject);
+    child.on("close", (code) => resolvePromise({ code: code ?? 1, stdout, stderr }));
+    child.stdin.end(`${scopedToken}\n${JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/list", params: { code: -32001 } })}\n`);
+  });
+  assert.equal(stdinResult.code, 3, stdinResult.stderr);
+  assert.match(stdinResult.stderr, /JSON-RPC -32001: token revoked; replace the MCP token/);
+  assert.equal((stdinResult.stdout + stdinResult.stderr).includes(scopedToken), false);
+  assert.equal(existsSync(sessionFile), true);
+
+  // Session-file mode discards local credential on HTTP 200 JSON-RPC -32002
+  const { runMcpProxy: runProxyDirect } = await import("../../apps/cli/src/mcp.ts");
+  const { Readable, Writable } = await import("node:stream");
+  const { buildContext } = await import("../../apps/cli/src/context.ts");
+  let out = "";
+  let err = "";
+  const ctx = buildContext({
+    cwd: repoInfo.repo,
+    env: { ...cleanEnv(), TONGQI_URL: hub.url },
+    io: { stdout() {}, stderr() {} },
+    global: { json: false },
+    fetchImpl: async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 10, error: { code: -32002, message: "expired" } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  const exitCode = await runProxyDirect(ctx, {
+    input: Readable.from([`${JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/list" })}\n`]),
+    output: new Writable({ write(chunk, _enc, cb) { out += chunk.toString(); cb(); } }),
+    errorOutput: new Writable({ write(chunk, _enc, cb) { err += chunk.toString(); cb(); } }),
+  });
+  assert.equal(exitCode, 3, err);
+  assert.equal(existsSync(sessionFile), false, "session credential must be discarded on JSON-RPC -32002");
+  assert.match(err, /JSON-RPC -32002: token expired; local credential discarded/);
+  assert.equal((out + err).includes(sessionToken), false);
+});
