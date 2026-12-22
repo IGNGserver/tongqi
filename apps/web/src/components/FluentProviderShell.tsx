@@ -17,6 +17,7 @@ import {
   renderToStyleElements,
   SSRProvider
 } from "@fluentui/react-components";
+import { PersistentShell } from "./shell/PersistentShell";
 import {
   isThemePreference,
   resolveTheme,
@@ -175,7 +176,7 @@ export function FluentProviderShell({ children }: { children: React.ReactNode })
             <a href="#main-content" className="skip-link">
               跳到主内容
             </a>
-            {children}
+            <PersistentShell>{children}</PersistentShell>
           </FluentProvider>
         </ThemeModeContext.Provider>
       </SSRProvider>

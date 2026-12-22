@@ -286,9 +286,10 @@ html[data-theme="dark"] .skip-link {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
-  min-height: 58px;
-  padding: 10px 20px;
+  flex-wrap: nowrap;
+  height: 54px;
+  min-height: 54px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--tq-border);
   background: var(--tq-topbar-bg);
   backdrop-filter: blur(12px);
@@ -301,7 +302,7 @@ html[data-theme="dark"] .skip-link {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .tq-topbar-left {
@@ -1948,7 +1949,7 @@ html[data-theme="dark"] .tq-theme-option[aria-checked="true"] {
   }
 
   .tq-topbar {
-    padding: 10px 14px;
+    padding: 0 12px;
   }
 
   .tq-nav {
@@ -2092,7 +2093,7 @@ html[data-theme="dark"] .tq-theme-option[aria-checked="true"] {
   }
 
   .tq-topbar {
-    padding: 8px 12px;
+    padding: 0 10px;
     gap: 8px;
   }
 

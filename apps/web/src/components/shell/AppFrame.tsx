@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@fluentui/react-components";
@@ -26,7 +26,21 @@ interface AppFrameProps {
   children: React.ReactNode;
 }
 
+const AppFrameActiveContext = createContext(false);
+
 export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) {
+  const isNested = useContext(AppFrameActiveContext);
+  if (isNested) return <>{children}</>;
+  return (
+    <AppFrameActiveContext.Provider value={true}>
+      <AppFrameInner leftSidebar={leftSidebar} topbarExtra={topbarExtra}>
+        {children}
+      </AppFrameInner>
+    </AppFrameActiveContext.Provider>
+  );
+}
+
+function AppFrameInner({ leftSidebar, children }: AppFrameProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { auth, signOut } = useAuthSession();
@@ -104,7 +118,9 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
             >
               <Navigation20Regular />
             </button>
-          ) : null}
+          ) : (
+            <span className="tq-mobile-menu-spacer" aria-hidden="true" />
+          )}
 
           <Link href="/" className="tq-brand-link">
             <span className="tq-brand-mark" aria-hidden="true">
@@ -154,16 +170,21 @@ export function AppFrame({ leftSidebar, topbarExtra, children }: AppFrameProps) 
         </div>
 
         <div className="tq-topbar-right">
-          {topbarExtra}
           <Button
             size="small"
             appearance="subtle"
-            icon={<ArrowSync16Regular />}
+            className="tq-topbar-refresh-btn"
+            icon={
+              <ArrowSync16Regular
+                className={refreshing ? "tq-spin" : undefined}
+                aria-hidden="true"
+              />
+            }
             disabled={refreshing}
             aria-label="刷新仓库列表"
             onClick={() => void refreshAll(true)}
           >
-            {refreshing ? "同步中" : "刷新"}
+            刷新
           </Button>
           <ThemeSwitcher compact />
           <div className="tq-user-menu-wrap" ref={userMenuRef}>

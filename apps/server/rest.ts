@@ -30,13 +30,28 @@ function parse(op:RestRequest["op"], input:unknown) {
   return {op, body:result.data} as RestRequest;
 }
 
-function repoView(row:Repo, user:HubMember, details:boolean) {
+type RepoPref = { pinned: boolean; remark: string };
+
+async function loadUserRepoPrefs(db:DB, userId:string, projectIds:string[]) {
+  const map = new Map<string, RepoPref>();
+  if (!projectIds.length) return map;
+  const placeholders = projectIds.map(() => "?").join(",");
+  const rows = await db.rows<{projectId:string;pinned:number;remark:string}>(
+    `SELECT project_id projectId, pinned, remark FROM user_repo_prefs WHERE user_id=? AND project_id IN (${placeholders})`,
+    userId, ...projectIds,
+  );
+  for (const r of rows) map.set(r.projectId, { pinned: Boolean(r.pinned), remark: r.remark ?? "" });
+  return map;
+}
+
+function repoView(row:Repo, user:HubMember, details:boolean, prefs?:RepoPref) {
   const {projectId,fullName,status,isStale,allowed,reason,ownerId,installationId,minRole,isOwner,manager,retired} = row;
   const relation = isOwner ? "owner" : row.projectRole ?? "none";
   const canManagePolicy = !retired && (manager || isSiteAdmin(user.hubRole));
   return {
     projectId,fullName,status,
     ...(isStale ? {stale:true} : {}),
+    ...(prefs ? {prefs} : {}),
     hubAccess:{allowed,reason,role:user.hubRole,relation},
     github:{ownerId,installationId},
     ...(details ? {policy:{minRole},isOwner,capabilities:{canManagePolicy,canManageApp:canManagePolicy}} : {}),
@@ -47,7 +62,28 @@ async function repository(db:DB, user:HubMember, row:Repo, req:RestRequest, para
   const {projectId} = row;
   if (req.op === "repo") {
     ensure(row.allowed,"REPO_ACCESS_DENIED");
-    return repoView(row,user,true);
+    const prefs = (await loadUserRepoPrefs(db,user.userId,[projectId])).get(projectId) ?? {pinned:false,remark:""};
+    return repoView(row,user,true,prefs);
+  }
+  if (req.op === "updateRepoPrefs") {
+    ensure(row.allowed,"REPO_ACCESS_DENIED");
+    const existing = await db.one<{pinned:number;remark:string}>(
+      "SELECT pinned, remark FROM user_repo_prefs WHERE user_id=? AND project_id=?",
+      user.userId, projectId,
+    );
+    const nextPinned = req.body.pinned ?? Boolean(existing?.pinned);
+    const nextRemark = req.body.remark ?? (existing?.remark ?? "");
+    if (!nextPinned && !nextRemark) {
+      await db.run("DELETE FROM user_repo_prefs WHERE user_id=? AND project_id=?", user.userId, projectId);
+    } else {
+      await db.run(
+        `INSERT INTO user_repo_prefs (user_id, project_id, pinned, remark, updated_at)
+         VALUES (?,?,?,?,?)
+         ON DUPLICATE KEY UPDATE pinned=VALUES(pinned), remark=VALUES(remark), updated_at=VALUES(updated_at)`,
+        user.userId, projectId, nextPinned ? 1 : 0, nextRemark, now,
+      );
+    }
+    return {projectId, pinned:nextPinned, remark:nextRemark, updatedAt:now};
   }
   if (req.op === "policy") {
     const {minRole} = req.body;
@@ -122,8 +158,17 @@ async function dashboard(
         r => !r.retired && r.isStale && (admin || r.manager || r.projectRole !== null || r.whitelisted || r.collaborator),
       ).length;
       const search = req.body.search?.toLowerCase();
-      const result = page(repos.filter(r => !search || r.fullName.toLowerCase().includes(search)),req.body);
-      const data = {repos:result.items.map(r => repoView(r,user,mine)),nextCursor:result.nextCursor};
+      const prefsMap = await loadUserRepoPrefs(db, id, repos.map(r => r.projectId));
+      const matched = repos.filter(r => {
+        if (!search) return true;
+        if (r.fullName.toLowerCase().includes(search)) return true;
+        return (prefsMap.get(r.projectId)?.remark ?? "").toLowerCase().includes(search);
+      });
+      const result = page(matched,req.body);
+      const data = {
+        repos:result.items.map(r => repoView(r,user,mine,prefsMap.get(r.projectId) ?? {pinned:false,remark:""})),
+        nextCursor:result.nextCursor,
+      };
       if (mine) return data;
       const hasStaleOnly = !repos.length && staleRepoCount > 0;
       return {...data,staleRepoCount,emptyState:{
@@ -213,7 +258,7 @@ async function execute(
     const repo = projectId ? (await repoDecisions(db,user,now,projectId))[0] : undefined;
     if (projectId) {
       ensure(repo,"REPO_NOT_FOUND");
-      if (op !== "repo") {
+      if (op !== "repo" && op !== "updateRepoPrefs") {
         // Policy/list writes need a live binding (or an existing policy row for a
         // suspended repo). A retired/unbound tombstone is only re-bindable through
         // the verified POST /v1/my/repos flow, never through policy resurrection.

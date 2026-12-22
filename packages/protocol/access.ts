@@ -35,6 +35,10 @@ export const restInput = {
   onboarding: write.extend({ mode }),
   repos: search,
   repo: z.strictObject({}),
+  updateRepoPrefs: z.strictObject({
+    pinned: z.boolean().optional(),
+    remark: z.string().trim().max(120).optional(),
+  }).refine(b => b.pinned !== undefined || b.remark !== undefined),
   usage: page,
   tokens: page,
   createToken: write.extend({
@@ -94,6 +98,7 @@ export const routes = {
   onboarding:"POST /v1/onboarding/access-mode",
   repos:"GET /v1/repos",
   repo:"GET /v1/repos/:projectId",
+  updateRepoPrefs:"PUT /v1/repos/:projectId/prefs",
   usage:"GET /v1/settings/usage",
   tokens:"GET /v1/settings/mcp/tokens",
   createToken:"POST /v1/settings/mcp/tokens",
@@ -140,6 +145,7 @@ const repo = obj({
   }),
   github:obj({ownerId:githubId,installationId:githubId}),
   stale:z.boolean().optional(),
+  prefs:obj({pinned:z.boolean(),remark:z.string()}).optional(),
 });
 const detail = repo.extend({
   policy, isOwner:z.boolean(),capabilities:obj({canManagePolicy:z.boolean(),canManageApp:z.boolean()}),
@@ -177,6 +183,7 @@ export const restOutput = {
       body:z.string(),primaryAction:z.literal("ADD_REPO").nullable()}),
   }),
   repo:detail,
+  updateRepoPrefs:obj({projectId:id,pinned:z.boolean(),remark:z.string(),updatedAt:ms}),
   usage:tokens.extend({
     mcpEndpoint:z.literal("/mcp"),
     effectiveRepos:obj({projectId:id,fullName:z.string(),reason:repo.shape.hubAccess.shape.reason}).array(),

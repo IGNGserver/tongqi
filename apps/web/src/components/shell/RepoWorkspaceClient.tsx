@@ -3,13 +3,25 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button, Caption1, MessageBar, MessageBarBody } from "@fluentui/react-components";
+import {
+  Button,
+  Caption1,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger
+} from "@fluentui/react-components";
 import {
   ArrowSync16Regular,
   Board20Regular,
   BranchFork20Regular,
   Chat20Regular,
+  Edit16Regular,
   Laptop20Regular,
+  Pin16Filled,
+  Pin16Regular,
   Settings20Regular,
   TaskListSquareLtr20Regular,
   Warning20Regular
@@ -80,7 +92,7 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   const router = useRouter();
   const searchParams = useSearchParams();
   const { auth, onAuthExpired } = useAuthSession();
-  const {repos, loading: loadingRepos, findRepoByFullName, refreshRepos, session} = useAuthorizedRepos();
+  const { repos, loading: loadingRepos, findRepoByFullName, refreshRepos, session, updateRepoPrefs } = useAuthorizedRepos();
 
   const targetRepo = findRepoByFullName(owner, repoName);
   const selectedProjectId = targetRepo?.projectId ?? null;
@@ -99,6 +111,10 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
   const [staleRecoveryNotice, setStaleRecoveryNotice] = useState<string | null>(null);
   const [issuedAgentSecret, setIssuedAgentSecret] = useState<OneTimeIssuedAgent | null>(null);
+  const [remarkOpen, setRemarkOpen] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState("");
+  const [remarkSaving, setRemarkSaving] = useState(false);
+  const [remarkErr, setRemarkErr] = useState<string | null>(null);
 
   const idempotencyRef = useRef(new IdempotentRequestTracker());
   const realtimeRef = useRef<ProjectRealtimeClient | null>(null);
@@ -704,13 +720,162 @@ export function RepoWorkspaceClient({ owner, repoName, tab }: RepoWorkspaceClien
   );
 
   return (
-    <AppFrame leftSidebar={<RepoSidebar activeFullName={fullName} />} topbarExtra={syncBadge}>
+    <AppFrame leftSidebar={<RepoSidebar activeFullName={fullName} />}>
       <div className="tq-workspace-page" data-testid="panel-home">
         {/* Compact Repo Header */}
         <header className="tq-repo-header">
           <div className="tq-repo-header-top">
-            <div className="tq-row" style={{ gap: 10, flexWrap: "wrap" }}>
+            <div className="tq-row" style={{ gap: 10, flexWrap: "wrap", minWidth: 0 }}>
               <h1 className="tq-repo-title mono">{fullName}</h1>
+              {targetRepo ? (
+                <>
+                  <button
+                    type="button"
+                    className={`tq-repo-header-pin-btn${targetRepo.prefs?.pinned ? " is-pinned" : ""}`}
+                    title={targetRepo.prefs?.pinned ? "取消置顶" : "置顶仓库"}
+                    aria-label={targetRepo.prefs?.pinned ? `取消置顶 ${fullName}` : `置顶 ${fullName}`}
+                    data-testid="header-repo-pin-btn"
+                    onClick={() => {
+                      void updateRepoPrefs(targetRepo.projectId, {
+                        pinned: !targetRepo.prefs?.pinned
+                      }).catch(() => {});
+                    }}
+                  >
+                    {targetRepo.prefs?.pinned ? (
+                      <Pin16Filled aria-hidden="true" />
+                    ) : (
+                      <Pin16Regular aria-hidden="true" />
+                    )}
+                  </button>
+                  <Popover
+                    open={remarkOpen}
+                    onOpenChange={(_, data) => {
+                      if (data.open) {
+                        setRemarkDraft(targetRepo.prefs?.remark ?? "");
+                        setRemarkErr(null);
+                      }
+                      setRemarkOpen(data.open);
+                    }}
+                    positioning={{ position: "below", align: "start" }}
+                    trapFocus
+                  >
+                    <PopoverTrigger disableButtonEnhancement>
+                      <button
+                        type="button"
+                        className={`tq-repo-header-remark-btn${targetRepo.prefs?.remark ? " has-remark" : ""}`}
+                        title={targetRepo.prefs?.remark ? `备注：${targetRepo.prefs.remark}（点击编辑）` : "添加个人备注"}
+                        aria-label={`编辑 ${fullName} 的备注`}
+                        data-testid="header-repo-remark-btn"
+                      >
+                        <Edit16Regular aria-hidden="true" />
+                        <span className="tq-truncate" style={{ maxWidth: 200 }}>
+                          {targetRepo.prefs?.remark?.trim() || "备注"}
+                        </span>
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverSurface
+                      className="tq-remark-popover"
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setRemarkOpen(false);
+                        }
+                      }}
+                    >
+                      <div className="tq-stack-xs">
+                        <span className="tq-remark-title tq-truncate">{fullName}</span>
+                        <Input
+                          size="small"
+                          value={remarkDraft}
+                          maxLength={120}
+                          autoFocus
+                          placeholder="输入个人备注（最多 120 字）"
+                          aria-label="仓库个人备注"
+                          disabled={remarkSaving}
+                          onChange={(_, d) => setRemarkDraft(d.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void (async () => {
+                                setRemarkSaving(true);
+                                setRemarkErr(null);
+                                try {
+                                  await updateRepoPrefs(targetRepo.projectId, {
+                                    remark: remarkDraft.trim()
+                                  });
+                                  setRemarkOpen(false);
+                                } catch {
+                                  setRemarkErr("保存失败，请重试");
+                                } finally {
+                                  setRemarkSaving(false);
+                                }
+                              })();
+                            }
+                          }}
+                        />
+                        {remarkErr ? <span className="tq-remark-err">{remarkErr}</span> : null}
+                        <div className="tq-row-between" style={{ gap: 6, marginTop: 2 }}>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            disabled={remarkSaving || !targetRepo.prefs?.remark}
+                            onClick={() => {
+                              void (async () => {
+                                setRemarkSaving(true);
+                                setRemarkErr(null);
+                                try {
+                                  await updateRepoPrefs(targetRepo.projectId, { remark: "" });
+                                  setRemarkOpen(false);
+                                } catch {
+                                  setRemarkErr("保存失败，请重试");
+                                } finally {
+                                  setRemarkSaving(false);
+                                }
+                              })();
+                            }}
+                          >
+                            清空
+                          </Button>
+                          <div className="tq-row" style={{ gap: 6 }}>
+                            <Button
+                              size="small"
+                              appearance="subtle"
+                              disabled={remarkSaving}
+                              onClick={() => setRemarkOpen(false)}
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              size="small"
+                              appearance="primary"
+                              disabled={remarkSaving}
+                              onClick={() => {
+                                void (async () => {
+                                  setRemarkSaving(true);
+                                  setRemarkErr(null);
+                                  try {
+                                    await updateRepoPrefs(targetRepo.projectId, {
+                                      remark: remarkDraft.trim()
+                                    });
+                                    setRemarkOpen(false);
+                                  } catch {
+                                    setRemarkErr("保存失败，请重试");
+                                  } finally {
+                                    setRemarkSaving(false);
+                                  }
+                                })();
+                              }}
+                            >
+                              {remarkSaving ? "保存中" : "保存"}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    </PopoverSurface>
+                  </Popover>
+                </>
+              ) : null}
+              {syncBadge}
               {context?.project.role ? (
                 <span className="tq-pill tq-pill-neutral">
                   {ROLE_META[context.project.role].label}
