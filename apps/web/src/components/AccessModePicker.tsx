@@ -1,8 +1,7 @@
 "use client";
 
-import { Body1, Caption1 } from "@fluentui/react-components";
 import { CheckmarkCircle20Filled } from "@fluentui/react-icons";
-import { ACCESS_MODE_META, ACCESS_MODES, accessModePillClass, type AccessMode } from "@/lib/access";
+import { ACCESS_MODE_META, ACCESS_MODES, type AccessMode } from "@/lib/access";
 
 interface AccessModePickerProps {
   value: AccessMode;
@@ -37,33 +36,25 @@ export function AccessModePicker({
             data-selected={selected ? "true" : "false"}
             disabled={disabled}
             className="tq-mode-card"
+            tabIndex={selected ? 0 : -1}
+            onKeyDown={(e) => {
+              const keys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"];
+              if (!keys.includes(e.key)) return;
+              e.preventDefault();
+              const delta = keys.indexOf(e.key) < 2 ? 1 : -1;
+              const n = ACCESS_MODES.length;
+              const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1
+                : (ACCESS_MODES.indexOf(mode) + n + delta) % n;
+              onChange(ACCESS_MODES[next]);
+              e.currentTarget.parentElement?.querySelectorAll("button")[next].focus();
+            }}
             onClick={() => onChange(mode)}
           >
-            <div className="tq-row-between" style={{ width: "100%", alignItems: "flex-start" }}>
-              <div className="tq-row" style={{ gap: 8 }}>
-                <strong style={{ fontSize: 15, color: "var(--tq-text)" }}>{meta.label}</strong>
-                <span className={accessModePillClass(mode)}>{meta.shortBadge}</span>
-              </div>
-              {selected ? (
-                <CheckmarkCircle20Filled
-                  aria-hidden="true"
-                  style={{ color: "var(--tq-accent)", flexShrink: 0 }}
-                />
-              ) : null}
-            </div>
-
-            <Body1 className="tq-secondary" style={{ fontSize: 13, lineHeight: 1.55, textAlign: "left" }}>
-              {meta.description}
-            </Body1>
-
-            <div className="tq-mode-rules">
-              <Caption1 className="tq-text-main" style={{ fontSize: 12, lineHeight: 1.45 }}>
-                • {meta.newLoginSummary}
-              </Caption1>
-              <Caption1 className="tq-secondary" style={{ fontSize: 12, lineHeight: 1.45 }}>
-                • {meta.repoAddSummary}
-              </Caption1>
-            </div>
+            <span className="tq-stack-xs">
+              <strong>{meta.label}</strong>
+              <span className="tq-secondary">{meta.newLoginSummary}，{meta.repoAddSummary}。</span>
+            </span>
+            {selected && <CheckmarkCircle20Filled aria-hidden="true" />}
           </button>
         );
       })}

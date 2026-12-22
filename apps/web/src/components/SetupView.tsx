@@ -40,6 +40,7 @@ type SetupProps = {
 
 export function SetupView({ notice, onAuthenticated }: SetupProps) {
   const [status, setStatus] = useState<SetupStatus>();
+  const [showSteps, setShowSteps] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [session, setSession] = useState<SetupSession | null>(null);
   const [account, setAccount] = useState<
@@ -267,7 +268,11 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
             />
             同契 <span>首次安装</span>
           </div>
-          <ol aria-label="安装进度">
+          <button type="button" className="setup-progress" aria-expanded={showSteps}
+            aria-controls="setup-progress" onClick={() => setShowSteps(!showSteps)}>
+            第 {step + 1} 步，共 4 步 · {steps[step]} {showSteps ? "−" : "+"}
+          </button>
+          <ol id="setup-progress" data-expanded={showSteps} aria-label="安装进度">
             {steps.map((label, index) => (
               <li
                 key={label}
@@ -294,7 +299,7 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
               flexWrap: "wrap"
             }}
           >
-            <small className="tq-tabular" style={{ fontWeight: 600 }}>
+            <small className="tq-tabular setup-count" style={{ fontWeight: 600 }}>
               第 {step + 1} 步，共 {steps.length} 步
             </small>
             <ThemeSwitcher compact />
@@ -306,7 +311,7 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
 
           {step === 0 && (
             <p className="tq-secondary">
-              先验证安装口令，再到 GitHub 注册应用。完成后，注册应用的 GitHub 个人账号将成为本站管理员。
+              仅限部署者操作。注册应用的 GitHub 个人账号将成为站长。
             </p>
           )}
 
@@ -457,7 +462,7 @@ export function SetupView({ notice, onAuthenticated }: SetupProps) {
                     请在 GitHub 使用将担任管理员的个人账号确认创建应用，权限与回调地址已自动填好。
                   </p>
                   <p className="setup-note tq-secondary">
-                    请选择个人账号注册，创建后同样可以安装到组织仓库。完成后可按需选择公开模式、审批模式或纯私有。
+                    请用个人账号注册，之后也能安装到组织仓库。
                   </p>
                 </>
               )}

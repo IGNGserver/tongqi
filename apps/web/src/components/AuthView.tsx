@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Body1, Button, Caption1, Title2 } from "@fluentui/react-components";
+import { Button, Caption1 } from "@fluentui/react-components";
 import {
   Info20Regular,
   LockClosed20Regular,
@@ -74,62 +74,13 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
 
   return (
     <main id="main-content" className="tq-auth-wrap">
-      <div
-        className="tq-auth-card"
-        style={{
-          width: "min(100%, 440px)",
-          padding: "clamp(24px, 4vw, 32px)",
-          display: "grid",
-          gap: 18
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap"
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              color: "var(--tq-text)"
-            }}
-          >
-            <img
-              src="/icon.svg"
-              alt=""
-              width={36}
-              height={36}
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 9,
-                display: "block",
-                flexShrink: 0
-              }}
-              aria-hidden="true"
-            />
-            <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em" }}>同契</span>
-          </div>
+      <div className="tq-auth-card">
+        <div className="tq-row-between">
+          <img src="/icon.svg" width={44} height={44} alt="" />
           <ThemeSwitcher compact />
         </div>
-
-        <div style={{ display: "grid", gap: 10 }}>
-          <span className="tq-pill tq-pill-brand" style={{ width: "fit-content" }}>
-            多项目协作看板
-          </span>
-          <Title2 as="h1" style={{ margin: 0, color: "var(--tq-text)" }}>
-            登录同契
-          </Title2>
-          <Body1 className="tq-secondary" style={{ lineHeight: 1.65 }}>
-            使用 GitHub 账号登录同契，进入你的工作台查看已授权的协作仓库。
-          </Body1>
-        </div>
+        <h1>登录同契</h1>
+        {url && <div role="status">请在 GitHub 完成授权，完成后会自动返回。</div>}
 
         {message && (
           <div
@@ -153,7 +104,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
 
         <div style={{ display: "grid", gap: 10 }}>
           <Button
-            appearance="primary"
+            appearance={url ? "secondary" : "primary"}
             size="large"
             data-testid="github-login-btn"
             disabled={busy}
@@ -199,7 +150,7 @@ export function AuthView({ notice, onAuthenticated }: AuthViewProps) {
             style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2 }}
           />
           <Caption1 style={{ lineHeight: 1.5 }}>
-            授权完成后会自动回到这里。关闭标签页后需要重新登录。
+            关闭此标签页后需要重新登录。
           </Caption1>
         </div>
       </div>
