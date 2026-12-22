@@ -56,7 +56,7 @@
   overflow-wrap: anywhere;
   gap: 8px;
 }
-.drawer { min-height: 0; flex: 1; }
+.drawer { min-height: 0; flex: 1; width: 100%; }
 @media (max-width: 900px) {
   .bar, .tools { gap: 6px; }
   .bar { padding: 0 8px; }

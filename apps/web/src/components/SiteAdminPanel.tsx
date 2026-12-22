@@ -49,6 +49,7 @@ interface SiteAdminPanelProps {
   tab?: SiteTab;
   token: string;
   session: SessionInfo | null;
+  onTransfer?: (message: string) => void;
   onSessionRefresh: () => Promise<void>;
 }
 
@@ -58,6 +59,7 @@ export function SiteAdminPanel({
   tab = "mode",
   token,
   session,
+  onTransfer,
   onSessionRefresh
 }: SiteAdminPanelProps) {
   const isOwner = Boolean(session?.capabilities.canManageSettings);
@@ -362,7 +364,7 @@ export function SiteAdminPanel({
     setNotice(null);
     try {
       await transferSiteOwnership(candidate.userId, generateUuid(), { token });
-      setNotice(`已将站长身份转让给 ${display}。`);
+      (onTransfer ?? setNotice)(`已将站长身份转让给 ${display}。`);
       setTransferTargetId("");
       await onSessionRefresh();
       router.replace("/admin/access");

@@ -291,7 +291,7 @@ export function MyReposPanel({
     setLoadingMore(true);
     try {
       const res = await listMyRepos(
-        { limit: 20, cursor: nextCursor, ...(search.trim() ? { search: search.trim() } : {}) },
+        { limit: 20, cursor: nextCursor, ...(requested || search.trim() ? { search: requested || search.trim() } : {}) },
         { token }
       );
       setRepos((prev) => [...prev, ...res.repos]);

@@ -1,4 +1,4 @@
-import { matrix } from "./visual.mjs";
+import { matrix, overviewExamples } from "./visual.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -285,10 +285,28 @@ async function run() {
 
     await page.getByTestId("kpi-tasks").waitFor({ state: "attached" });
     await matrix(page, "overview");
+    await overviewExamples(page);
+    // The local hub has no preferences endpoint. Exercise rollback through a failed write.
+    const rejectedPrefs = "**/v1/repos/*/prefs";
+    await page.route(rejectedPrefs, route => route.fulfill({
+      status: 503, json: { error: { code: "UNAVAILABLE", message: "暂时不可用" } }
+    }));
+    const pin = page.getByTestId("header-repo-pin-btn");
+    await pin.click();
+    await page.getByText("置顶未保存，请重试").waitFor();
+    assert.equal(await pin.getAttribute("aria-pressed"), "false");
+    await page.unroute(rejectedPrefs);
+    await page.getByTestId("header-repo-remark-btn").click();
+    const remark = page.getByLabel("仓库个人备注");
+    await remark.fill("注".repeat(121));
+    assert.equal((await remark.inputValue()).length, 120);
+    await remark.press("Escape");
+    await remark.waitFor({ state: "hidden" });
     // 3. Verify seeded official fixture data renders accurately
     await page.getByTestId("nav-tasks").click();
     await page.getByText("分页接口").first().waitFor({ timeout: 10_000 });
     await page.getByText("导航面板").first().waitFor({ timeout: 10_000 });
+    await matrix(page, "tasks");
     await page.getByTestId("nav-messages").click();
     await page.getByText("游标缺失时读取第一页").first().waitFor({ timeout: 10_000 });
     await page.getByTestId("sync-status-badge").filter({ hasText: /已同步|实时同步/ }).waitFor({ timeout: 10_000 });
@@ -353,6 +371,12 @@ async function run() {
     await page.getByTestId("nav-admin").click();
     await page.getByText("e2e_member").first().waitFor({ timeout: 10_000 });
 
+    await matrix(page, "members");
+    if (process.env.TONGQI_MATRIX_DIR) {
+      await page.getByTestId("admin-tab-github").click();
+      await page.getByTestId("admin-advanced-integrations").locator("summary").click();
+      await matrix(page, "github");
+    }
     await page.getByTestId("admin-tab-agents").click();
     await page.getByTestId("agent-device-input").fill("mac-studio");
     await page.getByTestId("agent-harness-input").fill("Codex");
@@ -368,6 +392,7 @@ async function run() {
     await matrix(page, "agents");
     // 5. Open panel session for this project (verify no "发送心跳" button when online)
     await page.getByTestId("nav-sessions").click();
+    await matrix(page, "sessions-offline");
     await page.getByTestId("open-session-btn").click();
     await page.getByTestId("panel-session-status").filter({ hasText: "协作中" }).waitFor({ timeout: 10_000 });
     assert.equal(await page.getByRole("button", { name: "发送心跳" }).count(), 0);
@@ -379,6 +404,7 @@ async function run() {
     await page.getByTestId("new-task-btn").click();
     await page.getByTestId("new-task-title").fill("支付网关接口");
     await page.getByTestId("new-task-scope-path").fill("src/gateway.ts");
+    await matrix(page, "task-new");
     await page.getByTestId("new-task-advanced").locator("summary").click();
     await page.getByPlaceholder("feature/pages").fill("feat/gateway");
     await page.getByPlaceholder("abc1234").fill("abc1234");
@@ -399,6 +425,7 @@ async function run() {
     await page.getByTestId("add-scope-btn").click();
     await page.getByTestId("precheck-conflicts-btn").click();
     await page.getByText("检查完成：这些改动目前与其他任务没有冲突。").waitFor({ timeout: 5_000 });
+    await matrix(page, "task-precheck");
     await page.getByTestId("save-scopes-btn").click();
     await page.getByText("超出计划").waitFor({ timeout: 5_000 });
 
@@ -409,16 +436,19 @@ async function run() {
     await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).click();
     assert.equal(await page.getByTestId("message-kind-select").getByRole("radio", { name: "拍板结论" }).getAttribute("aria-checked"), "true");
     await page.getByTestId("message-text-input").fill("网关错误码统一按 v1 Failure 返回");
+    await matrix(page, "message-compose");
     await page.getByTestId("send-message-btn").click();
     await page.getByText("网关错误码统一按 v1 Failure 返回").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByText("非可信文本记录").count(), 0);
 
     // Finish task & record merge
     await page.getByTestId("nav-tasks").click();
+    await page.getByRole("listitem").filter({ hasText: "支付网关接口" }).first().click();
     await page.getByTestId("task-tab-handoff").click();
     await page.getByRole("textbox", { name: /改动总结/ }).fill("完成网关路由与契约验证");
     await page.getByPlaceholder("例如：测试已通过").fill("npm test 通过");
     await page.getByPlaceholder("例如：无前置依赖，可直接合并").fill("无前置依赖，可直接合入");
+    await matrix(page, "task-handoff");
     await page.getByTestId("finish-task-btn").click();
     await page.getByTestId("task-status-progress").filter({ hasText: "开发完成" }).waitFor({ timeout: 5_000 });
 
@@ -633,9 +663,12 @@ async function run() {
     await ownerPage.getByRole("radiogroup", { name: "主题模式" }).getByRole("radio", { name: /自动/ }).click();
 
     // 使用设置: create, rotate, and revoke MCP token
+    await matrix(ownerPage, "owner-empty");
     await navigate(ownerPage, "nav-usage");
     await ownerPage.getByTestId("panel-usage").waitFor();
+    await matrix(ownerPage, "settings-empty");
     await ownerPage.getByTestId("mcp-create-toggle").click();
+    await matrix(ownerPage, "settings-create");
     await ownerPage.getByTestId("mcp-token-label-input").fill("e2e-codex-token");
     await ownerPage.getByTestId("create-mcp-token-btn").click();
     await ownerPage.getByTestId("minted-mcp-token").waitFor();
@@ -647,10 +680,23 @@ async function run() {
     await ownerPage.getByText(/已吊销/).first().waitFor();
 
     await matrix(ownerPage, "settings");
+    await ownerPage.goto(webOrigin + "/settings/usage", { waitUntil: "networkidle" });
+    await ownerPage.getByText(/已吊销/).first().waitFor();
+    await matrix(ownerPage, "settings-usage");
+    // Synthetic response only. Never capture the one-time value.
+    await ownerPage.route("**/v1/issue_cli_code", route =>
+      route.fulfill({ json: { code: crypto.randomBytes(32).toString("base64url") } }));
+    const cli = ownerPage.locator("details").filter({ hasText: "命令行登录" });
+    await cli.locator("summary").click();
+    await cli.getByRole("button", { name: "获取命令行一次性登录码" }).click();
+    await cli.getByRole("button", { name: "复制登录码" }).waitFor();
+    await cli.getByRole("button", { name: "隐藏" }).click();
+    assert.equal(await cli.locator("pre").count(), 0);
     // 我的仓库: auto-sync CTA + collapsed manual ID fallback draft preservation + bind + precedence
     await navigate(ownerPage, "nav-my-repos");
     await ownerPage.getByTestId("panel-my-repos").waitFor();
     await ownerPage.getByTestId("sync-github-repos-btn").waitFor();
+    await matrix(ownerPage, "my-repos");
     await ownerPage.getByTestId("sync-github-repos-btn").click();
     await ownerPage.getByText(/未发现新的待接入仓库|已同步完成/).waitFor();
     await ownerPage.getByTestId("toggle-bind-stepper-btn").click();
@@ -1544,18 +1590,30 @@ async function run() {
       slug: "fixture-tongqi",
       expiresAt: new Date(Date.now() + 86_400_000).toISOString()
     };
+    let locked = true;
     let unlockApp = null;
     const setupCalls = [];
     await setupContext.route("**/v1/setup/**", (route) => {
       const url = new URL(route.request().url());
       const action = url.pathname.split("/").pop();
       setupCalls.push(action);
-      if (action === "status") return route.fulfill({ json: { phase: "setup" } });
+      if (action === "status") return route.fulfill({ json: locked ? { phase: "locked" } : { phase: "setup" } });
       if (action === "unlock")
         return route.fulfill({
           json: { binding: setupBinding, app: unlockApp, expired: false }
         });
-      if (action === "cancel" || action === "reset") return route.fulfill({ json: { ok: true } });
+      if (action === "authorize") {
+        const challenge = crypto.randomBytes(32).toString("base64url");
+        const query = new URLSearchParams({ state: challenge, redirect_uri: secureOrigin + "/github/callback" });
+        return route.fulfill({ json: {
+          state: challenge, validForMs: setupCalls.filter(a => a === "authorize").length === 1 ? 150 : 60000,
+          authorizeUrl: "https://github.com/login/oauth/authorize?" + query
+        } });
+      }
+      if (action === "finish") return route.fulfill({ json: {
+        ...siteOwner, username: registeredApp.login, hubAccessMode: "approval", onboardingRequired: true
+      } });
+      if (action === "stop" || action === "cancel" || action === "reset") return route.fulfill({ json: { ok: true } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "NOT_FOUND", message: `Unexpected setup action ${action}` } }
@@ -1563,6 +1621,12 @@ async function run() {
     });
     await setupPage.goto(secureOrigin, { waitUntil: "networkidle" });
     await setupPage.getByRole("heading", { name: "欢迎使用同契" }).waitFor();
+    await setupPage.getByRole("button", { name: "重新检查" }).waitFor();
+    await matrix(setupPage, "setup-locked");
+    locked = false;
+    await setupPage.getByRole("button", { name: "重新检查" }).click();
+    await setupPage.getByRole("button", { name: "验证并继续" }).waitFor();
+    await matrix(setupPage, "setup-welcome");
     assert.equal(await setupPage.getByTestId("setup-prev-btn").count(), 0);
     await setupPage.getByLabel(/安装口令/).fill("e2e-setup-token");
     await setupPage.getByRole("button", { name: "验证并继续", exact: true }).click();
@@ -1590,6 +1654,7 @@ async function run() {
     await setupPage.getByLabel(/安装口令/).fill("e2e-setup-token");
     await setupPage.getByRole("button", { name: "验证并继续", exact: true }).click();
     await setupPage.getByRole("heading", { name: "确认管理员账号" }).waitFor();
+    await matrix(setupPage, "setup-confirm");
     await setupPage.getByTestId("setup-prev-btn").waitFor();
     assert.equal(await setupPage.getByRole("button", { name: "重新注册", exact: true }).count(), 0);
     await setupPage.setViewportSize({ width: 375, height: 812 });
@@ -1614,6 +1679,34 @@ async function run() {
     await setupPage.getByRole("heading", { name: "注册 GitHub 应用" }).waitFor();
     assert.ok(setupCalls.includes("reset"));
     assert.equal(setupDialogs.length, 1);
+    await setupPage.getByTestId("setup-prev-btn").click();
+    await setupPage.getByRole("heading", { name: "欢迎使用同契" }).waitFor();
+    await setupPage.getByLabel(/安装口令/).fill(crypto.randomBytes(32).toString("hex"));
+    await setupPage.getByRole("button", { name: "验证并继续" }).click();
+
+    // Exercise timeout, retry and the final mode step without sending a popup off-site.
+    await setupPage.evaluate(() => {
+      let attempts = 0;
+      window.open = () => ({
+        close() {},
+        location: { replace(url) {
+          if (++attempts === 1) return;
+          const state = new URL(url).searchParams.get("state");
+          const channel = new BroadcastChannel("tongqi.github." + state);
+          channel.postMessage({ state, code: "synthetic" });
+          channel.close();
+        } }
+      });
+    });
+    const verifyAccount = setupPage.getByRole("button", { name: "验证 GitHub 账号" });
+    await verifyAccount.click();
+    await setupPage.getByRole("alert").filter({ hasText: /已取消或超时/ }).waitFor();
+    assert.ok(setupCalls.includes("stop"));
+    await matrix(setupPage, "setup-timeout");
+    await verifyAccount.click();
+    await setupPage.getByTestId("setup-enter-btn").waitFor();
+    assert.equal(await setupPage.getByTestId("access-mode-option-approval").getAttribute("aria-checked"), "true");
+    await matrix(setupPage, "setup-mode");
     assert.equal(setupErrors.length, 0, `Setup page errors: ${setupErrors.join("; ")}`);
     await setupContext.close();
 

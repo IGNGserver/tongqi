@@ -77,6 +77,11 @@ function AppFrameInner({ leftSidebar, topbarExtra, children }: AppFrameProps) {
   const main = useRef<HTMLElement>(null);
 
   useEffect(() => {
+    if (!compact) setDrawer(false);
+    if (!mobile) setSwitcher(false);
+  }, [compact, mobile]);
+
+  useEffect(() => {
     setDrawer(false);
     setSwitcher(false);
     setCommands(false);

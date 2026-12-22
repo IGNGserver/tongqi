@@ -1952,6 +1952,7 @@ html[data-theme="dark"] .tq-theme-option[aria-checked="true"] {
 
 .tq-workspace-page { container-type: inline-size; }
 @container (max-width: 840px) {
+  .tq-task-controls[data-detail="true"] { display: none !important; }
   .tq-split-tasks { grid-template-columns: minmax(0, 1fr); }
   .tq-split-tasks .fui-Button.tq-mobile-only { display: inline-flex; }
   .tq-split-tasks[data-mobile-view="detail"] .tq-tasks-list-col,

@@ -674,6 +674,29 @@ try {
   assert.equal(ownerRepos[0].hubAccess.allowed, true);
   assert.equal(ownerRepos[0].hubAccess.reason, "REPO_OWNER_OR_ADMIN");
   const demoProjectId = ownerRepos[0].projectId;
+  // The installation stack persists per-user preferences in its disposable database.
+  const ownerNote = "仓库关注点".repeat(24);
+  const headerPin = page.getByTestId("header-repo-pin-btn");
+  const sidePin = page.getByTestId("repo-pin-btn-fixture-org/demo-repo");
+  const sidebarItem = page.getByTestId("sidebar-repo-fixture-org/demo-repo");
+  const writePreference = async (action) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith("/v1/repos/" + demoProjectId + "/prefs")
+        && r.request().method() === "PUT"),
+      action()
+    ]);
+    assert.equal(response.status(), 200);
+  };
+  await writePreference(() => headerPin.click());
+  assert.equal(await sidePin.getAttribute("aria-pressed"), "true");
+  await page.getByTestId("repo-remark-btn-fixture-org/demo-repo").click();
+  const note = page.getByLabel("仓库个人备注");
+  await note.fill(ownerNote);
+  await writePreference(() => note.press("Enter"));
+  await page.reload();
+  await sidebarItem.getByText(ownerNote, { exact: true }).waitFor();
+  await headerPin.waitFor();
+  assert.equal(await headerPin.getAttribute("aria-pressed"), "true");
   assert.equal((await rest("GET", "/v1/repos/" + demoProjectId, ownerToken1)).status, 200);
   await shot("e2e-install-owner-private-home");
   await checkStorage();
@@ -708,6 +731,8 @@ try {
   const guestTokenPrivate = await signIn(guestActor, "访客");
   await page.getByTestId("hub-mode-badge").filter({ hasText: "纯私有" }).waitFor();
   await waitForRepoCard("fixture-org/demo-repo", "白名单授权");
+  assert.equal(await headerPin.getAttribute("aria-pressed"), "false");
+  assert.equal(await sidebarItem.getByText(ownerNote).count(), 0);
   assert.equal(await page.getByTestId("home-empty-state").count(), 0);
   await navLabels([
     ["nav-home", "工作台"],
@@ -729,6 +754,15 @@ try {
 
   phase = "private mode: blacklist beats whitelist; owner overlay beats blacklist";
   await signIn(owner, "站长");
+  await sidebarItem.getByText(ownerNote, { exact: true }).waitFor();
+  await page.getByTestId("header-repo-remark-btn").click();
+  await writePreference(() => button("清空").click());
+  await note.waitFor({ state: "hidden" });
+  await writePreference(() => sidePin.click());
+  await page.reload();
+  await headerPin.waitFor();
+  assert.equal(await headerPin.getAttribute("aria-pressed"), "false");
+  assert.equal(await sidebarItem.getByText(ownerNote).count(), 0);
   await page.getByTestId("panel-home").waitFor();
   await page.getByTestId("nav-my-repos").click();
   await page.getByTestId("panel-my-repos").waitFor();

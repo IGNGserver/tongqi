@@ -229,7 +229,8 @@ export function TasksBoard({
 
   return (
     <div className="tq-stack-lg">
-      <Card className="tq-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 0 }}>
+      <Card className="tq-card tq-task-controls" data-detail={mobileView === "detail" && filteredTasks.length > 0}
+        style={{ padding: 16, display: "flex", flexDirection: "column", gap: 0 }}>
         <div className="tq-section-head">
           <div className="tq-row" style={{ flex: 1, minWidth: 220 }}>
             <Input

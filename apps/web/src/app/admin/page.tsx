@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useContext } from "react";
+import { TransferNotice } from "./TransferNotice";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useNarrow } from "@/components/shell/useNarrow";
@@ -23,27 +24,28 @@ function AdminContent() {
   const { auth } = useAuthSession();
   const { session, refreshAll } = useAuthorizedRepos();
 
+  const transfer = useContext(TransferNotice);
   const mobile = useNarrow();
   const tab = ADMIN_NAV.find(item => item.href === pathname)?.id ?? "overview";
   const available = ADMIN_NAV.filter(item => item.id !== "owner" || session?.capabilities.canManageSettings);
 
   const navigation = (
     <nav className={mobile ? "tq-stack-xs" : "tq-repo-tabs"} aria-label="站点管理导航">
-          {available.map((item) => {
-            const active = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                data-testid={`site-tab-${item.id}`}
-                href={item.href}
-                className={`tq-repo-tab${active ? " is-active" : ""}`}
-                aria-current={active ? "page" : undefined}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
+      {available.map((item) => {
+        const active = pathname === item.href;
+        return (
+          <Link
+            key={item.href}
+            data-testid={`site-tab-${item.id}`}
+            href={item.href}
+            className={`tq-repo-tab${active ? " is-active" : ""}`}
+            aria-current={active ? "page" : undefined}
+          >
+            {item.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 
   return (
@@ -59,7 +61,14 @@ function AdminContent() {
           </Popover>
         ) : navigation)}
 
+        {tab === "mode" && transfer?.message && session?.capabilities.canManageSite && (
+          <div className="tq-callout tq-callout-success tq-row-between" role="status">
+            {transfer.message}
+            <Button appearance="subtle" onClick={() => transfer.show("")}>关闭</Button>
+          </div>
+        )}
         <SiteAdminPanel tab={tab} key={tab}
+          onTransfer={transfer?.show}
           token={auth.token}
           session={session}
           onSessionRefresh={() => refreshAll(true)}

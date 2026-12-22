@@ -67,6 +67,7 @@ export function OverviewPanel({ context, fullName = context.project.name, events
     ["sessions", "在线设备", online.length],
     ["messages", "待回复消息", context.messages.filter(m => m.needsReply).length]
   ] as const;
+  const fresh = !context.tasks.length && !context.messages.length && !context.conflicts.length;
   const members = new Map(context.members.map(m => [m.userId, m.username]));
   return (
     <div className={styles.overview}>
@@ -86,15 +87,15 @@ export function OverviewPanel({ context, fullName = context.project.name, events
             onClick={() => setExpanded(!expanded)}>{expanded ? "收起" : `查看全部 ${queue.length} 项`}</button>}
         </section>
       )}
-      {!queue.length && !decisions.length && !active.length && !context.tasks.length && (
+      {fresh && (
         <section>
           <h2>还没有任务</h2>
           <button className={styles.more} onClick={() => onNavigate(
             context.project.role === "observer" ? "admin" : context.sessionId ? "tasks" : "sessions"
-          )}>{context.project.role === "observer" ? "查看成员" : context.sessionId ? "前往新建任务" : "开启协作"}</button>
+          )}>{context.project.role === "observer" ? "查看成员" : context.sessionId ? "前往新建任务" : "选择协作设备"}</button>
         </section>
       )}
-      <div className={styles.columns}>
+      {!fresh && <div className={styles.columns}>
         <section>
           <div className={styles.heading}>
             <h2>最近结论</h2><Link href={repoTabPath(fullName, "messages")}>全部讨论 <ArrowRight16Regular /></Link>
@@ -118,11 +119,11 @@ export function OverviewPanel({ context, fullName = context.project.name, events
             </button>
           ))}
         </section>
-      </div>
-      <nav className={styles.stats} aria-label="项目协作指标">
+      </div>}
+      {stats.some(([, , count]) => count > 0) && <nav className={styles.stats} aria-label="项目协作指标">
         {stats.map(([id, label, value]) => <Link key={id} href={repoTabPath(fullName, id)}
           data-testid={"kpi-" + id}>{label} <strong>{value}</strong></Link>)}
-      </nav>
+      </nav>}
       <section data-testid="activity-feed">
         <h2>最近动态</h2>
         {!events.length && <small>项目有变化时会在这里更新。</small>}
