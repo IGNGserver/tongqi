@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Body1, Button, Caption1, Field, Input, Select, Subtitle2 } from "@fluentui/react-components";
+import { Body1, Button, Caption1, Field, Input, Subtitle2 } from "@fluentui/react-components";
 import {
   ArrowSync16Regular,
   Link20Regular,
@@ -11,6 +11,7 @@ import {
 } from "@fluentui/react-icons";
 import { callV1 } from "@/lib/api";
 import type { Response } from "@/lib/protocol";
+import { TqCombobox } from "@/components/ui";
 
 type Listing = Response<"list_github_apps">;
 type Link = Response<"connect_github_app">;
@@ -187,22 +188,20 @@ export function GithubApp({
       </div>
 
       <Field label="已登记仓库">
-        <Select
+        <TqCombobox
+          ariaLabel="已登记仓库"
           value={repo}
           disabled={busy}
-          onChange={(e) => {
+          fullWidth
+          searchPlaceholder="搜索仓库名…"
+          options={repos.map((r) => ({ value: r, label: r }))}
+          onChange={(nextRepo) => {
             cancel.current();
-            select(e.target.value);
+            select(nextRepo);
             setNotice("");
             setPr("");
           }}
-        >
-          {repos.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </Select>
+        />
       </Field>
 
       {notice && (

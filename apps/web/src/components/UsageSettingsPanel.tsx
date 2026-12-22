@@ -10,7 +10,6 @@ import {
   MessageBar,
   MessageBarBody,
   MessageBarTitle,
-  Select,
   Subtitle2
 } from "@fluentui/react-components";
 import {
@@ -44,6 +43,7 @@ import {
 } from "@/lib/api";
 import { formatUtcTime } from "@/lib/presence";
 import type { NavSection } from "./OverviewPanel";
+import { TqCombobox, TqDropdown, TqSegmentedControl } from "@/components/ui";
 
 interface UsageSettingsPanelProps {
   token: string;
@@ -522,44 +522,48 @@ export function UsageSettingsPanel({
               />
             </Field>
             <Field label="作用域">
-              <Select
-                data-testid="mcp-token-scope-select"
+              <TqSegmentedControl
+                testId="mcp-token-scope-select"
+                ariaLabel="令牌作用域"
                 value={scope}
                 disabled={busy}
-                onChange={(e) => setScope(e.target.value as "user" | "repo")}
-              >
-                <option value="user">用户级（按实时权限跨仓库调用）</option>
-                <option value="repo" disabled={!usage?.effectiveRepos.length}>
-                  仓库级（绑定单个仓库）
-                </option>
-              </Select>
+                onChange={(v) => setScope(v)}
+                options={[
+                  { value: "user", label: "用户级" },
+                  { value: "repo", label: "仓库级", disabled: !usage?.effectiveRepos.length }
+                ]}
+              />
             </Field>
             {scope === "repo" ? (
               <Field label="目标仓库" required>
-                <Select
+                <TqCombobox
+                  ariaLabel="目标仓库"
                   value={projectId}
                   disabled={busy || !usage?.effectiveRepos.length}
-                  onChange={(e) => setProjectId(e.target.value)}
-                >
-                  {(usage?.effectiveRepos ?? []).map((r) => (
-                    <option key={r.projectId} value={r.projectId}>
-                      {r.fullName}
-                    </option>
-                  ))}
-                </Select>
+                  fullWidth
+                  searchPlaceholder="搜索仓库名…"
+                  onChange={setProjectId}
+                  options={(usage?.effectiveRepos ?? []).map((r) => ({
+                    value: r.projectId,
+                    label: r.fullName
+                  }))}
+                />
               </Field>
             ) : null}
             <Field label="有效期">
-              <Select
+              <TqDropdown
+                ariaLabel="有效期"
                 value={expiry}
                 disabled={busy}
-                onChange={(e) => setExpiry(e.target.value as ExpiryOption)}
-              >
-                <option value="7d">7 天</option>
-                <option value="30d">30 天</option>
-                <option value="90d">90 天</option>
-                <option value="never">永不过期</option>
-              </Select>
+                fullWidth
+                onChange={(v) => setExpiry(v as ExpiryOption)}
+                options={[
+                  { value: "7d", label: "7 天" },
+                  { value: "30d", label: "30 天" },
+                  { value: "90d", label: "90 天" },
+                  { value: "never", label: "永不过期" }
+                ]}
+              />
             </Field>
           </div>
           <Caption1 className="tq-muted">

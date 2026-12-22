@@ -7,7 +7,6 @@ import {
   Caption1,
   Card,
   Divider,
-  Select,
   Subtitle2
 } from "@fluentui/react-components";
 import {
@@ -25,6 +24,7 @@ import {
   progressPillClass,
   SCOPE_KIND_LABELS
 } from "@/lib/presence";
+import { TqDropdown } from "@/components/ui";
 
 interface ConflictsViewProps {
   context: Context;
@@ -78,18 +78,15 @@ export function ConflictsView({ context, nowMs, onSelectTask }: ConflictsViewPro
             </Caption1>
           </div>
           {context.repos.length > 1 ? (
-            <Select
-              aria-label="按仓库筛选"
+            <TqDropdown
+              ariaLabel="按仓库筛选"
               value={repoFilter}
-              onChange={(e) => setRepoFilter(e.target.value)}
-            >
-              <option value="all">全部仓库</option>
-              {context.repos.map((repo) => (
-                <option key={repo} value={repo}>
-                  {repo}
-                </option>
-              ))}
-            </Select>
+              onChange={setRepoFilter}
+              options={[
+                { value: "all", label: "全部仓库" },
+                ...context.repos.map((repo) => ({ value: repo, label: repo }))
+              ]}
+            />
           ) : null}
         </div>
 

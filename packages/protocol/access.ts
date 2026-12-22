@@ -139,6 +139,7 @@ const repo = obj({
     role:hubRole,relation:z.enum(["owner","admin","developer","observer","none"]),
   }),
   github:obj({ownerId:githubId,installationId:githubId}),
+  stale:z.boolean().optional(),
 });
 const detail = repo.extend({
   policy, isOwner:z.boolean(),capabilities:obj({canManagePolicy:z.boolean(),canManageApp:z.boolean()}),
@@ -171,6 +172,7 @@ export const restOutput = {
   onboarding:obj({mode,onboarding:obj({complete:z.literal(true),completedAt:ms})}),
   repos:obj({
     repos:repo.array(),nextCursor,
+    staleRepoCount:z.int().nonnegative().optional(),
     emptyState:obj({show:z.boolean(),code:z.literal("NO_AUTHORIZED_REPOS"),title:z.string(),
       body:z.string(),primaryAction:z.literal("ADD_REPO").nullable()}),
   }),

@@ -7,7 +7,6 @@ import {
   Caption1,
   Field,
   Input,
-  Select,
   Subtitle2,
   Tab,
   TabList
@@ -49,6 +48,7 @@ import {
   IdempotentRequestTracker,
   TongqiApiError
 } from "@/lib/api";
+import { TqDropdown } from "@/components/ui";
 
 interface MyReposPanelProps {
   token: string;
@@ -783,18 +783,19 @@ export function MyReposPanel({
               <div className="tq-inner-surface tq-stack-sm">
                 <div className="tq-row-between" style={{ alignItems: "flex-end" }}>
                   <Field label="最低角色层级" style={{ flex: "1 1 240px" }}>
-                    <Select
-                      data-testid="repo-min-role-select"
+                    <TqDropdown
+                      testId="repo-min-role-select"
+                      ariaLabel="最低角色层级"
                       value={draftMinRole}
                       disabled={busy || !selectedRepo.capabilities.canManagePolicy}
-                      onChange={(e) => setDraftMinRole(e.target.value as MinRole)}
-                    >
-                      {MIN_ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {MIN_ROLE_META[r].label}
-                        </option>
-                      ))}
-                    </Select>
+                      fullWidth
+                      onChange={(next) => setDraftMinRole(next as MinRole)}
+                      options={MIN_ROLES.map((r) => ({
+                        value: r,
+                        label: MIN_ROLE_META[r].label,
+                        description: MIN_ROLE_META[r].description
+                      }))}
+                    />
                   </Field>
                   <Button
                     appearance="primary"

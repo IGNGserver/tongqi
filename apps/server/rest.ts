@@ -31,11 +31,12 @@ function parse(op:RestRequest["op"], input:unknown) {
 }
 
 function repoView(row:Repo, user:HubMember, details:boolean) {
-  const {projectId,fullName,status,allowed,reason,ownerId,installationId,minRole,isOwner,manager,retired} = row;
+  const {projectId,fullName,status,isStale,allowed,reason,ownerId,installationId,minRole,isOwner,manager,retired} = row;
   const relation = isOwner ? "owner" : row.projectRole ?? "none";
   const canManagePolicy = !retired && (manager || isSiteAdmin(user.hubRole));
   return {
     projectId,fullName,status,
+    ...(isStale ? {stale:true} : {}),
     hubAccess:{allowed,reason,role:user.hubRole,relation},
     github:{ownerId,installationId},
     ...(details ? {policy:{minRole},isOwner,capabilities:{canManagePolicy,canManageApp:canManagePolicy}} : {}),
@@ -117,13 +118,20 @@ async function dashboard(
       // everyone else below `user` has no "my repos" surface.
       if (mine) ensure(user.hubRole !== "guest" || managed.length > 0,"FORBIDDEN");
       const repos = mine ? managed : all.filter(r => r.allowed);
+      const staleRepoCount = all.filter(
+        r => !r.retired && r.isStale && (admin || r.manager || r.projectRole !== null || r.whitelisted || r.collaborator),
+      ).length;
       const search = req.body.search?.toLowerCase();
       const result = page(repos.filter(r => !search || r.fullName.toLowerCase().includes(search)),req.body);
       const data = {repos:result.items.map(r => repoView(r,user,mine)),nextCursor:result.nextCursor};
       if (mine) return data;
-      return {...data,emptyState:{
-        show:!repos.length,code:"NO_AUTHORIZED_REPOS",title:"还没有可用仓库",
-        body:canAddRepo ? "你已登录。可以添加自己的仓库，或等待站点管理员授权。" : "你已登录。请等待仓库管理员授权。",
+      const hasStaleOnly = !repos.length && staleRepoCount > 0;
+      return {...data,staleRepoCount,emptyState:{
+        show:!repos.length,code:"NO_AUTHORIZED_REPOS",
+        title:hasStaleOnly ? "仓库同步状态已过期" : "还没有可用仓库",
+        body:hasStaleOnly
+          ? `检测到 ${staleRepoCount} 个关联仓库因超过同步有效期而暂时暂停。请点击刷新或前往「我的仓库」同步 GitHub 安装状态。`
+          : (canAddRepo ? "你已登录。可以添加自己的仓库，或等待站点管理员授权。" : "你已登录。请等待仓库管理员授权。"),
         primaryAction:canAddRepo ? "ADD_REPO" : null,
       }};
     }

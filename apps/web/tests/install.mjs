@@ -373,6 +373,15 @@ try {
     issuedTokens.push(token);
     return token;
   };
+  const selectTqOption = async (trigger, optionText) => {
+    await trigger.click();
+    await page.getByRole("listbox").getByRole("option", { name: optionText }).first().click();
+  };
+  const waitForRepoCard = async (fullName, expectedReason) => {
+    await page.getByTestId(`sidebar-repo-${fullName}`).waitFor();
+    await page.getByTestId(`sidebar-repo-${fullName}`).click();
+    await page.getByTestId("repo-access-reason-badge").filter({ hasText: expectedReason }).waitFor();
+  };
   const navLabels = async (expected) => {
     for (const [navId, label] of expected) {
       await page.getByTestId(navId).waitFor();
@@ -493,7 +502,7 @@ try {
   await page.getByTestId("home-empty-state").waitFor();
   assert.equal(await page.getByTestId("empty-add-repo-btn").count(), 0, "guest must not see add-repo CTA");
   await navLabels([
-    ["nav-home", "首页"],
+    ["nav-home", "工作台"],
     ["nav-usage", "使用设置"],
   ]);
   assert.equal(await page.getByTestId("nav-my-repos").count(), 0, "guest nav must omit 我的仓库");
@@ -572,7 +581,7 @@ try {
   await page.getByTestId("owner-role-locked").filter({ hasText: "站长" }).waitFor();
   const adminPendingRow = page.getByTestId("site-user-row").filter({ hasText: "@fixture-admin" });
   await adminPendingRow.waitFor();
-  await adminPendingRow.getByTestId("site-user-role-select").selectOption("hub_admin");
+  await selectTqOption(adminPendingRow.getByTestId("site-user-role-select"), "中枢管理员");
   await page.getByText("已将 @fixture-admin 的中枢角色更新为「中枢管理员」。").waitFor();
   const promoted = await rest("GET", "/v1/site/users?q=fixture-admin", ownerToken);
   assert.equal(promoted.data.users.find((u) => u.login === "fixture-admin").hubRole, "hub_admin");
@@ -583,7 +592,7 @@ try {
   await page.getByTestId("hub-mode-badge").filter({ hasText: "审批模式" }).waitFor();
   await page.getByTestId("home-empty-state").waitFor();
   await navLabels([
-    ["nav-home", "首页"],
+    ["nav-home", "工作台"],
     ["nav-usage", "使用设置"],
     ["nav-my-repos", "我的仓库"],
     ["nav-site-admin", "站点管理"],
@@ -654,12 +663,11 @@ try {
   await page.getByTestId("my-repo-item").filter({ hasText: "fixture-org/demo-repo" }).waitFor({ timeout: 15000 });
   await page.getByTestId("repo-precedence-banner").waitFor();
   assert.ok((await page.getByTestId("repo-precedence-banner").innerText()).includes("黑名单 > 白名单 > 最低角色层级"));
-  await page.getByTestId("repo-min-role-select").selectOption("owner");
+  await selectTqOption(page.getByTestId("repo-min-role-select"), "仅站长");
   await page.getByTestId("save-repo-policy-btn").click();
   await page.getByText(/已更新最低角色层级为「仅站长」/).waitFor();
   await page.getByTestId("nav-home").click();
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).waitFor();
-  assert.ok((await page.getByTestId("home-repo-card").innerText()).includes("仓库所有者/管理员"));
+  await waitForRepoCard("fixture-org/demo-repo", "仓库所有者/管理员");
   const ownerRepos = (await rest("GET", "/v1/repos", ownerToken1)).data.repos;
   assert.equal(ownerRepos.length, 1);
   assert.equal(ownerRepos[0].fullName, "fixture-org/demo-repo");
@@ -686,7 +694,7 @@ try {
   await page.getByTestId("panel-my-repos").waitFor();
   await page.getByTestId("my-repo-item").filter({ hasText: "fixture-org/demo-repo" }).click();
   await page.getByTestId("repo-policy-editor").getByText("fixture-org/demo-repo").first().waitFor();
-  await page.getByTestId("repo-min-role-select").selectOption("user");
+  await selectTqOption(page.getByTestId("repo-min-role-select"), "普通用户及以上");
   await page.getByTestId("save-repo-policy-btn").click();
   await page.getByText(/已更新最低角色层级为「普通用户及以上」/).waitFor();
   await page.getByTestId("allowlist-tab-whitelist").click();
@@ -699,12 +707,10 @@ try {
   phase = "private mode: whitelisted guest sees repo in 首页";
   const guestTokenPrivate = await signIn(guestActor, "访客");
   await page.getByTestId("hub-mode-badge").filter({ hasText: "纯私有" }).waitFor();
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).waitFor();
+  await waitForRepoCard("fixture-org/demo-repo", "白名单授权");
   assert.equal(await page.getByTestId("home-empty-state").count(), 0);
-  const guestCardText = await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).innerText();
-  assert.ok(guestCardText.includes("白名单授权"), `whitelisted guest card should show 白名单授权, got: ${guestCardText}`);
   await navLabels([
-    ["nav-home", "首页"],
+    ["nav-home", "工作台"],
     ["nav-usage", "使用设置"],
   ]);
   assert.equal(await page.getByTestId("nav-my-repos").count(), 0);
@@ -739,13 +745,12 @@ try {
   await page.getByTestId("allowlist-entry-row").filter({ hasText: "ID " + owner.id }).waitFor();
   // Repo owner keeps access despite self-blacklist + min_role=user.
   await page.getByTestId("nav-home").click();
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).waitFor();
-  assert.ok((await page.getByTestId("home-repo-card").innerText()).includes("仓库所有者/管理员"));
+  await waitForRepoCard("fixture-org/demo-repo", "仓库所有者/管理员");
   await shot("e2e-install-owner-overlay-blacklisted");
   await signOut();
   const guestTokenBlacklisted = await signIn(guestActor, "访客");
   await page.getByTestId("home-empty-state").waitFor();
-  assert.equal(await page.getByTestId("home-repo-card").count(), 0, "blacklisted guest must not see repo card");
+  assert.equal(await page.getByTestId("sidebar-repo-fixture-org/demo-repo").count(), 0, "blacklisted guest must not see repo in sidebar");
   const guestReposBlacklisted = await rest("GET", "/v1/repos", guestTokenBlacklisted);
   assert.deepEqual(guestReposBlacklisted.data.repos, []);
   assert.equal(guestReposBlacklisted.data.emptyState.show, true);
@@ -779,15 +784,15 @@ try {
   const memberToken = await signIn(memberActor, "普通用户");
   await page.getByTestId("hub-mode-badge").filter({ hasText: "公开模式" }).waitFor();
   // min_role=user grants the newly-created public user access to demo-repo.
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).waitFor();
+  await waitForRepoCard("fixture-org/demo-repo", "满足最低角色层级");
   assert.ok(
-    (await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).innerText()).includes("满足最低角色层级"),
+    (await page.getByTestId("repo-access-reason-badge").innerText()).includes("满足最低角色层级"),
     "min_role=user should allow a hub user to see demo-repo",
   );
   assert.equal(await page.getByTestId("home-empty-state").count(), 0);
-  assert.equal(await page.getByRole("button", { name: "绑定仓库", exact: true }).count(), 1, "public user should see bind CTA");
+  assert.equal(await page.locator('a[title="绑定新仓库"]').count(), 1, "public user should see bind CTA");
   await navLabels([
-    ["nav-home", "首页"],
+    ["nav-home", "工作台"],
     ["nav-usage", "使用设置"],
     ["nav-my-repos", "我的仓库"],
   ]);
@@ -808,10 +813,9 @@ try {
   await page.getByTestId("my-repo-item").filter({ hasText: "fixture-org/second-repo" }).waitFor({ timeout: 15000 });
   await page.getByTestId("repo-precedence-banner").waitFor();
   await page.getByTestId("nav-home").click();
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/second-repo" }).waitFor();
-  assert.ok((await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/second-repo" }).innerText()).includes("仓库所有者/管理员"));
-  assert.ok((await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).innerText()).includes("满足最低角色层级"));
-  assert.equal(await page.getByTestId("home-repo-card").count(), 2);
+  await waitForRepoCard("fixture-org/second-repo", "仓库所有者/管理员");
+  await waitForRepoCard("fixture-org/demo-repo", "满足最低角色层级");
+  assert.equal(await page.locator('[data-testid^="sidebar-repo-"]').count(), 2);
   await shot("e2e-install-public-user-home");
   await checkStorage();
   await signOut();
@@ -822,18 +826,18 @@ try {
   const guestSessionPublic = (await rest("GET", "/v1/session", guestTokenPublic)).data;
   assert.equal(guestSessionPublic.user.hubRole, "user", "public login should upgrade an implicit guest to user");
   await navLabels([
-    ["nav-home", "首页"],
+    ["nav-home", "工作台"],
     ["nav-usage", "使用设置"],
     ["nav-my-repos", "我的仓库"],
   ]);
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).waitFor();
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/second-repo" }).waitFor();
-  assert.equal(await page.getByTestId("home-repo-card").count(), 2);
+  await page.getByTestId("sidebar-repo-fixture-org/second-repo").waitFor();
+  await waitForRepoCard("fixture-org/demo-repo", "白名单授权");
+  assert.equal(await page.locator('[data-testid^="sidebar-repo-"]').count(), 2);
   assert.ok(
-    (await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).innerText()).includes("白名单授权"),
+    (await page.getByTestId("repo-access-reason-badge").innerText()).includes("白名单授权"),
     "whitelist entry must survive the mode switch and still win over min_role",
   );
-  assert.ok((await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/second-repo" }).innerText()).includes("满足最低角色层级"));
+  await waitForRepoCard("fixture-org/second-repo", "满足最低角色层级");
   const guestReposPublic = await rest("GET", "/v1/repos", guestTokenPublic);
   assert.deepEqual(
     guestReposPublic.data.repos.map((r) => [r.fullName, r.hubAccess.reason]).sort(),
@@ -847,10 +851,8 @@ try {
   phase = "final owner view: unique owner, role labels and 4-section nav";
   const finalOwnerToken = await signIn(owner, "站长");
   await page.getByTestId("hub-mode-badge").filter({ hasText: "公开模式" }).waitFor();
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).waitFor();
-  assert.ok((await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/demo-repo" }).innerText()).includes("仓库所有者/管理员"));
-  await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/second-repo" }).waitFor();
-  assert.ok((await page.getByTestId("home-repo-card").filter({ hasText: "fixture-org/second-repo" }).innerText()).includes("满足最低角色层级"));
+  await waitForRepoCard("fixture-org/demo-repo", "仓库所有者/管理员");
+  await waitForRepoCard("fixture-org/second-repo", "满足最低角色层级");
   for (const navId of ["nav-home", "nav-usage", "nav-my-repos", "nav-site-admin"]) {
     await page.getByTestId(navId).waitFor();
   }

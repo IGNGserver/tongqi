@@ -12,7 +12,6 @@ import {
   Input,
   MessageBar,
   MessageBarBody,
-  Select,
   Subtitle2
 } from "@fluentui/react-components";
 import {
@@ -54,6 +53,7 @@ import {
   SCOPE_KIND_LABELS
 } from "@/lib/presence";
 import { TaskInspector } from "./TaskInspector";
+import { TqCombobox, TqDropdown } from "@/components/ui";
 
 interface TasksBoardProps {
   context: Context;
@@ -229,28 +229,26 @@ export function TasksBoard({
               placeholder="搜索任务名、分支或文件…"
               style={{ flex: 1, minWidth: 180 }}
             />
-            <Select
-              aria-label="按任务进度筛选"
+            <TqDropdown
+              ariaLabel="按任务进度筛选"
               value={progressFilter}
-              onChange={(e) => setProgressFilter(e.target.value as "all" | TaskProgress)}
-            >
-              <option value="all">全部进度</option>
-              {ALL_PROGRESS_STATES.map((p) => (
-                <option key={p} value={p}>
-                  {PROGRESS_META[p].label}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="按合并状态筛选"
+              onChange={(v) => setProgressFilter(v as "all" | TaskProgress)}
+              options={[
+                { value: "all", label: "全部进度" },
+                ...ALL_PROGRESS_STATES.map((p) => ({ value: p, label: PROGRESS_META[p].label }))
+              ]}
+            />
+            <TqDropdown
+              ariaLabel="按合并状态筛选"
               value={mergeFilter}
-              onChange={(e) => setMergeFilter(e.target.value as "all" | MergeState)}
-            >
-              <option value="all">全部合并状态</option>
-              <option value="open">未合并</option>
-              <option value="waiting">等待前置</option>
-              <option value="merged">已合并</option>
-            </Select>
+              onChange={(v) => setMergeFilter(v as "all" | MergeState)}
+              options={[
+                { value: "all", label: "全部合并状态" },
+                { value: "open", label: "未合并" },
+                { value: "waiting", label: "等待前置" },
+                { value: "merged", label: "已合并" }
+              ]}
+            />
           </div>
 
           <Button
@@ -326,34 +324,26 @@ export function TasksBoard({
                   <div className="tq-details-body">
                     <div className="tq-form-row">
                       <Field label="所属仓库">
-                        <Select
+                        <TqCombobox
+                          ariaLabel="所属仓库"
                           value={initScopeRepo || context.repos[0] || ""}
-                          onChange={(e) => setInitScopeRepo(e.target.value)}
+                          onChange={setInitScopeRepo}
                           disabled={busy || context.repos.length === 0}
-                        >
-                          {context.repos.length === 0 ? (
-                            <option value="">暂无已接入仓库</option>
-                          ) : (
-                            context.repos.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))
-                          )}
-                        </Select>
+                          fullWidth
+                          placeholder="暂无已接入仓库"
+                          searchPlaceholder="搜索仓库…"
+                          options={context.repos.map((r) => ({ value: r, label: r }))}
+                        />
                       </Field>
                       <Field label="范围类型">
-                        <Select
+                        <TqDropdown
+                          ariaLabel="范围类型"
                           value={initScopeKind}
-                          onChange={(e) => setInitScopeKind(e.target.value as ScopeKind)}
+                          onChange={(v) => setInitScopeKind(v as ScopeKind)}
                           disabled={busy}
-                        >
-                          {SCOPE_KINDS.map((k) => (
-                            <option key={k} value={k}>
-                              {SCOPE_KIND_LABELS[k]}
-                            </option>
-                          ))}
-                        </Select>
+                          fullWidth
+                          options={SCOPE_KINDS.map((k) => ({ value: k, label: SCOPE_KIND_LABELS[k] }))}
+                        />
                       </Field>
                     </div>
                     <div className="tq-form-row">

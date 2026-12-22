@@ -7,7 +7,6 @@ import {
   Caption1,
   Field,
   Input,
-  Select,
   Subtitle2,
   Tab,
   TabList
@@ -45,6 +44,7 @@ import {
 } from "@/lib/access";
 import { formatErrorForUser, generateUuid, IdempotentRequestTracker, TongqiApiError } from "@/lib/api";
 import { AccessModePicker } from "./AccessModePicker";
+import { TqCombobox, TqDropdown } from "@/components/ui";
 
 interface SiteAdminPanelProps {
   token: string;
@@ -504,27 +504,25 @@ export function SiteAdminPanel({
               aria-label="搜索用户"
               onChange={(_, d) => setUserQuery(d.value)}
             />
-            <Select
-              aria-label="按中枢角色筛选"
+            <TqDropdown
+              ariaLabel="按中枢角色筛选"
               value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value as HubRole | "")}
-            >
-              <option value="">全部角色</option>
-              {HUB_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {HUB_ROLE_META[r].label}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="按账号状态筛选"
+              onChange={(v) => setRoleFilter(v as HubRole | "")}
+              options={[
+                { value: "", label: "全部角色" },
+                ...HUB_ROLES.map((r) => ({ value: r, label: HUB_ROLE_META[r].label }))
+              ]}
+            />
+            <TqDropdown
+              ariaLabel="按账号状态筛选"
               value={enabledFilter}
-              onChange={(e) => setEnabledFilter(e.target.value as "" | "true" | "false")}
-            >
-              <option value="">全部状态</option>
-              <option value="true">正常</option>
-              <option value="false">已停用</option>
-            </Select>
+              onChange={(v) => setEnabledFilter(v as "" | "true" | "false")}
+              options={[
+                { value: "", label: "全部状态" },
+                { value: "true", label: "正常" },
+                { value: "false", label: "已停用" }
+              ]}
+            />
           </div>
 
           {loadingUsers ? (
@@ -570,20 +568,21 @@ export function SiteAdminPanel({
                               站长（唯一，不可降级）
                             </span>
                           ) : (
-                            <Select
+                            <TqDropdown
                               size="small"
-                              data-testid="site-user-role-select"
-                              aria-label={`修改 ${u.login ?? u.githubId} 的中枢角色`}
-                              value={u.hubRole}
+                              testId="site-user-role-select"
+                              ariaLabel={`修改 ${u.login ?? u.githubId} 的中枢角色`}
+                              value={u.hubRole as Exclude<HubRole, "owner">}
                               disabled={busy}
-                              onChange={(e) =>
-                                void handleRoleChange(u, e.target.value as Exclude<HubRole, "owner">)
+                              onChange={(next) =>
+                                void handleRoleChange(u, next)
                               }
-                            >
-                              <option value="guest">访客</option>
-                              <option value="user">普通用户</option>
-                              <option value="hub_admin">中枢管理员</option>
-                            </Select>
+                              options={[
+                                { value: "guest", label: "访客", description: HUB_ROLE_META.guest.shortDesc },
+                                { value: "user", label: "普通用户", description: HUB_ROLE_META.user.shortDesc },
+                                { value: "hub_admin", label: "中枢管理员", description: HUB_ROLE_META.hub_admin.shortDesc }
+                              ]}
+                            />
                           )}
                         </td>
                         <td>
@@ -799,20 +798,20 @@ export function SiteAdminPanel({
             </Body1>
             <div className="tq-row" style={{ alignItems: "flex-end" }}>
               <Field label="目标用户" style={{ flex: "1 1 240px" }}>
-                <Select
+                <TqCombobox
+                  ariaLabel="选择接收站长的账号"
                   value={transferTargetId}
                   disabled={busy || transferableCandidates.length === 0}
-                  onChange={(e) => setTransferTargetId(e.target.value)}
-                >
-                  <option value="">
-                    {transferableCandidates.length === 0 ? "暂无可选用户" : "请选择接收站长的账号"}
-                  </option>
-                  {transferableCandidates.map((u) => (
-                    <option key={u.userId} value={u.userId}>
-                      {u.login ? `@${u.login}` : `ID ${u.githubId}`}（{HUB_ROLE_META[u.hubRole].label}）
-                    </option>
-                  ))}
-                </Select>
+                  fullWidth
+                  placeholder={transferableCandidates.length === 0 ? "暂无可选用户" : "请选择接收站长的账号"}
+                  searchPlaceholder="搜索用户名或 GitHub ID…"
+                  onChange={setTransferTargetId}
+                  options={transferableCandidates.map((u) => ({
+                    value: u.userId,
+                    label: u.login ? `@${u.login}` : `ID ${u.githubId}`,
+                    badge: HUB_ROLE_META[u.hubRole].label
+                  }))}
+                />
               </Field>
               <Button
                 appearance="outline"
