@@ -204,7 +204,7 @@ export async function callV1<K extends Operation>(
 }
 
 export interface RestCallArgs {
-  method: "GET" | "POST" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;

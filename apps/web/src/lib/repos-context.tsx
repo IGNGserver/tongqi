@@ -5,7 +5,9 @@ import {
   listAuthorizedRepos,
   listMyRepos,
   getSession,
+  updateRepoPrefs as apiUpdateRepoPrefs,
   type AuthorizedRepo,
+  type RepoPrefs,
   type RestResponse,
   type SessionInfo
 } from "@/lib/access";
@@ -31,6 +33,15 @@ export interface AuthorizedReposState {
   refreshRepos: (silent?: boolean) => Promise<void>;
   refreshSession: () => Promise<void>;
   findRepoByFullName: (owner: string, repo: string) => AuthorizedRepo | undefined;
+  updateRepoPrefs: (projectId: string, patch: Partial<RepoPrefs>) => Promise<RepoPrefs>;
+}
+
+function sortRepos(list: AuthorizedRepo[]): AuthorizedRepo[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.prefs?.pinned)) - Number(Boolean(a.prefs?.pinned));
+    if (pinDiff !== 0) return pinDiff;
+    return a.fullName.localeCompare(b.fullName);
+  });
 }
 
 const AuthorizedReposContext = createContext<AuthorizedReposState | null>(null);
@@ -126,10 +137,8 @@ export function AuthorizedReposProvider({
           cursor = res.nextCursor;
         }
 
-        // Deduplicate by projectId and sort alphabetically by fullName
-        const deduped = Array.from(new Map(collected.map((r) => [r.projectId, r])).values()).sort(
-          (a, b) => a.fullName.localeCompare(b.fullName)
-        );
+        // Deduplicate by projectId and sort pinned first, then alphabetically by fullName
+        const deduped = sortRepos(Array.from(new Map(collected.map((r) => [r.projectId, r])).values()));
         setRepos(deduped);
         setStaleRepoCount(lastStaleCount);
         setEmptyState(lastEmpty);
@@ -186,6 +195,52 @@ export function AuthorizedReposProvider({
     [repos]
   );
 
+  const updateRepoPrefs = useCallback(
+    async (projectId: string, patch: Partial<RepoPrefs>): Promise<RepoPrefs> => {
+      let previous: RepoPrefs | undefined;
+      let optimistic: RepoPrefs = { pinned: false, remark: "" };
+
+      setRepos((prev) =>
+        sortRepos(
+          prev.map((r) => {
+            if (r.projectId !== projectId) return r;
+            previous = r.prefs ?? { pinned: false, remark: "" };
+            optimistic = {
+              pinned: patch.pinned ?? previous.pinned,
+              remark: patch.remark !== undefined ? patch.remark.trim() : previous.remark
+            };
+            return { ...r, prefs: optimistic };
+          })
+        )
+      );
+
+      try {
+        const res = await apiUpdateRepoPrefs(projectId, patch, { token });
+        if (activeTokenRef.current === token) {
+          const saved: RepoPrefs = { pinned: res.pinned, remark: res.remark };
+          setRepos((prev) =>
+            sortRepos(
+              prev.map((r) => (r.projectId === projectId ? { ...r, prefs: saved } : r))
+            )
+          );
+          return saved;
+        }
+        return optimistic;
+      } catch (err) {
+        if (activeTokenRef.current === token && previous) {
+          const rollback = previous;
+          setRepos((prev) =>
+            sortRepos(
+              prev.map((r) => (r.projectId === projectId ? { ...r, prefs: rollback } : r))
+            )
+          );
+        }
+        throw err;
+      }
+    },
+    [token]
+  );
+
   const value = useMemo<AuthorizedReposState>(
     () => ({
       session,
@@ -202,7 +257,8 @@ export function AuthorizedReposProvider({
       refreshAll,
       refreshRepos,
       refreshSession,
-      findRepoByFullName
+      findRepoByFullName,
+      updateRepoPrefs
     }),
     [
       session,
@@ -219,7 +275,8 @@ export function AuthorizedReposProvider({
       refreshAll,
       refreshRepos,
       refreshSession,
-      findRepoByFullName
+      findRepoByFullName,
+      updateRepoPrefs
     ]
   );
 

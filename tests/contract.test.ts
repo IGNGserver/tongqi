@@ -52,3 +52,31 @@ test("REST contracts cover every route and reject identity overrides and excess 
   assert.deepEqual(Object.values(mcpErrors).map(([code]) => code),
     [-32001,-32002,-32010,-32020,-32030,-32031,-32032,-32040]);
 });
+
+test("updateRepoPrefs contract accepts valid partial updates and rejects invalid fields", () => {
+  assert.ok(restInput.updateRepoPrefs.safeParse({ pinned: true }).success);
+  assert.ok(restInput.updateRepoPrefs.safeParse({ remark: "核心服务" }).success);
+  assert.ok(restInput.updateRepoPrefs.safeParse({ pinned: false, remark: "" }).success);
+  assert.equal(restInput.updateRepoPrefs.safeParse({}).success, false);
+  assert.equal(restInput.updateRepoPrefs.safeParse({ remark: "x".repeat(121) }).success, false);
+  assert.equal(restInput.updateRepoPrefs.safeParse({ pinned: true, userId: randomUUID() }).success, false);
+  const projectId = randomUUID();
+  assert.ok(
+    restOutput.updateRepoPrefs.safeParse({
+      projectId,
+      pinned: true,
+      remark: "主力仓库",
+      updatedAt: Date.now(),
+    }).success
+  );
+  assert.equal(
+    restOutput.updateRepoPrefs.safeParse({
+      projectId,
+      pinned: true,
+      remark: "ok",
+      updatedAt: Date.now(),
+      extra: 1,
+    }).success,
+    false
+  );
+});

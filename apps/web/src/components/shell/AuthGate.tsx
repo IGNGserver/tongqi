@@ -29,7 +29,7 @@ export function useAuthSession(): AuthContextValue {
   return ctx;
 }
 
-export function AuthGate({ children }: { children: React.ReactNode }) {
+function AuthGateInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [hydrated, setHydrated] = useState(false);
   const [auth, setAuth] = useState<StoredUserAuth | null>(null);
@@ -92,4 +92,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       </AuthorizedReposProvider>
     </AuthContext.Provider>
   );
+}
+
+export function AuthGate({ children }: { children: React.ReactNode }) {
+  const existing = useContext(AuthContext);
+  if (existing) return <>{children}</>;
+  return <AuthGateInner>{children}</AuthGateInner>;
 }

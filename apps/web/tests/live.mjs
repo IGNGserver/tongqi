@@ -196,6 +196,8 @@ try {
   await page.getByTestId("task-status-merge").filter({ hasText: "已合并" }).waitFor();
   console.info("Signed synthetic PR, CI and merge events reached live browser");
   await nav("nav-messages");
+  await page.waitForURL(/\/r\/demo\/atlas\/messages/);
+  await synced();
   const socket = sockets.findLast((ws) => !ws.isClosed());
   assert.ok(socket);
   const disconnected = socket.waitForEvent("close", { timeout: 8000 });

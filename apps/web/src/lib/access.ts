@@ -11,6 +11,7 @@ import { callRest, type CallOptions } from "./api.ts";
 export type { AccessMode, HubMember, HubRole, MinRole, RestResponse, SessionInfo };
 export type ListKind = "whitelist" | "blacklist";
 export type AuthorizedRepo = RestResponse<"repos">["repos"][number];
+export type RepoPrefs = NonNullable<AuthorizedRepo["prefs"]>;
 export type ManagedRepo = RestResponse<"mine">["repos"][number];
 export type RepoAccessReason = AuthorizedRepo["hubAccess"]["reason"];
 export type AllowlistEntry = RestResponse<"entries">["entries"][number];
@@ -229,6 +230,19 @@ export function getAuthorizedRepo(projectId: string, options?: CallOptions) {
   return callRest<RestResponse<"repo">>({
     method: "GET",
     path: `/v1/repos/${projectId}`,
+    options
+  });
+}
+
+export function updateRepoPrefs(
+  projectId: string,
+  patch: { pinned?: boolean; remark?: string },
+  options?: CallOptions
+) {
+  return callRest<RestResponse<"updateRepoPrefs">>({
+    method: "PUT",
+    path: `/v1/repos/${projectId}/prefs`,
+    body: patch,
     options
   });
 }
