@@ -327,6 +327,7 @@ test("MCP HTTP 200 JSON-RPC -32001..-32040 errors emit hints and only discard lo
   const ctx = buildContext({
     cwd: repoInfo.repo,
     env: { ...cleanEnv(), TONGQI_URL: hub.url },
+    io: { stdout() {}, stderr() {} },
     global: { json: false },
     fetchImpl: async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 10, error: { code: -32002, message: "expired" } }), {
       status: 200,
