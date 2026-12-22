@@ -61,11 +61,11 @@ export async function exerciseMcp(pool: Pool) {
   const read = { name: "get_context", arguments: p };
   const denied = async (token: string, params: object | undefined, code: number, reason: string) => {
     const result = await rpc(token, params);
-    assert.equal(result.id, 8);
-    assert.ok(!("result" in result));
-    assert.equal(result.error.code, code);
-    assert.equal(result.error.data.code, reason);
     assert.ok(!JSON.stringify(result).includes(token));
+    assert.ok(typeof result.error?.message === "string" && result.error.message.trim());
+    assert.deepEqual(result, {
+      jsonrpc: "2.0", id: 8, error: { code, message: result.error.message, data: { code: reason } },
+    });
   };
   // Tool results wrap a JSON document in result.content[0].text.
   const text = (response: { result?: { content?: { text: string }[] } }) =>
