@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CliContext } from "./context.ts";
 import { CliError, UsageError } from "./errors.ts";
@@ -9,6 +9,10 @@ import { readSessionCredential } from "./state.ts";
 export const INTEGRATION_IDS = ["codex", "dsh", "opencode"] as const;
 export type IntegrationId = (typeof INTEGRATION_IDS)[number];
 
+type RenderInput =
+  | { mode: "http"; endpoint: string }
+  | { mode: "stdio"; command: string; args: string[]; stateDir: string; baseUrl: string; sessionId?: string };
+
 interface AdapterModule {
   metadata: {
     id: string;
@@ -16,13 +20,7 @@ interface AdapterModule {
     supported: unknown;
     unverified?: string[];
   };
-  render(input: {
-    cliEntry: string;
-    nodePath: string;
-    stateDir: string;
-    baseUrl: string;
-    sessionId?: string;
-  }): Record<string, unknown>;
+  render(input: RenderInput): Record<string, unknown> & { notes: string[] };
 }
 
 function isIntegrationId(value: string): value is IntegrationId {
@@ -52,57 +50,64 @@ async function loadAdapter(id: IntegrationId): Promise<AdapterModule> {
   return loaded as AdapterModule;
 }
 
-function renderInput(ctx: CliContext, explicitSessionId?: string): {
-  cliEntry: string;
-  nodePath: string;
-  stateDir: string;
-  baseUrl: string;
-  sessionId?: string;
-} {
-  let sessionId: string | undefined;
-  const requested = explicitSessionId ?? ctx.sessionOption ?? ctx.env.TONGQI_SESSION;
-  if (requested !== undefined && requested.trim().length > 0) {
-    const credential = readSessionCredential(ctx.stateDir, requested.trim());
+function hasTongqiOnPath(env: NodeJS.ProcessEnv): boolean {
+  const name = process.platform === "win32" ? "tongqi.exe" : "tongqi";
+  return (env.PATH ?? "").split(delimiter).some((dir) => {
+    if (!isAbsolute(dir)) return false;
+    const path = join(dir, name);
+    try {
+      accessSync(path, constants.X_OK);
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+function renderInput(ctx: CliContext, mode = "stdio", sessionId = ctx.sessionOption): RenderInput {
+  if (mode === "http") {
+    if (sessionId !== undefined) throw new UsageError("--session is only supported with --mode stdio");
+    return { mode, endpoint: `${ctx.baseUrl}/mcp` };
+  }
+  if (mode !== "stdio") throw new UsageError("--mode must be http or stdio");
+
+  // Only an explicit flag may pin a reusable snippet. The host resolves its env at launch.
+  if (sessionId !== undefined) {
+    const credential = readSessionCredential(ctx.stateDir, sessionId.trim());
     if (credential === undefined) {
-      throw new CliError(
-        "SESSION_NOT_FOUND",
-        `local session ${requested.trim()} not found; render a per-session snippet only after opening that session`,
-        1,
-      );
+      throw new CliError("SESSION_NOT_FOUND", "open the requested session before rendering a pinned snippet", 1);
     }
     sessionId = credential.sessionId;
   }
-  // The adapters take a command and a fixed first argument. Use env to resolve
-  // tongqi at launch without embedding the install prefix in a shared snippet.
-  const installed = process.platform !== "win32" &&
-    spawnSync("sh", ["-c", "command -v tongqi"], { env: { PATH: ctx.env.PATH }, stdio: "ignore" }).status === 0;
-  const input: {
-    cliEntry: string;
-    nodePath: string;
-    stateDir: string;
-    baseUrl: string;
-    sessionId?: string;
-  } = {
-    cliEntry: installed ? "tongqi" : cliEntryPath(),
-    nodePath: installed ? "env" : process.execPath,
+  const installed = hasTongqiOnPath(ctx.env);
+  return {
+    mode,
+    command: installed ? "tongqi" : process.execPath,
+    args: installed ? ["mcp"] : [cliEntryPath(), "mcp"],
     stateDir: ctx.stateDir,
     baseUrl: ctx.baseUrl,
+    sessionId,
   };
-  if (sessionId !== undefined) input.sessionId = sessionId;
-  return input;
 }
 
 export async function renderIntegration(
   ctx: CliContext,
   id: string,
-  options: { sessionId?: string } = {},
+  options: { sessionId?: string; mode?: string } = {},
 ): Promise<Record<string, unknown>> {
   if (!isIntegrationId(id)) {
     throw new UsageError(`unknown integration "${id}"; expected one of ${INTEGRATION_IDS.join(", ")}`);
   }
   const adapter = await loadAdapter(id);
-  const input = renderInput(ctx, options.sessionId);
-  return adapter.render(input);
+  const input = renderInput(ctx, options.mode, options.sessionId);
+  const rendered = adapter.render(input);
+  if (input.mode === "stdio" && input.command !== "tongqi") {
+    rendered.notes = [
+      "Dev checkout fallback: tongqi was not on PATH. Keep Node and this checkout available, or install tongqi and render again.",
+      ...rendered.notes,
+    ];
+  }
+  return rendered;
 }
 
 export async function listIntegrations(ctx: CliContext): Promise<Record<string, unknown>[]> {

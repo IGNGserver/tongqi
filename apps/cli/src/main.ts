@@ -16,6 +16,7 @@ export const OPTION_SPECS = {
   url: { type: "string" },
   "state-dir": { type: "string" },
   session: { type: "string" },
+  mode: { type: "string" },
   project: { type: "string" },
   username: { type: "string" },
   "token-env": { type: "string" },
@@ -133,7 +134,7 @@ HARNESS INTEGRATION
   tongqi mcp (--token-env <VAR> | --token-stdin) [--url <url>]
     Use a scoped MCP token from a named variable or the first stdin line, then JSON-RPC
   tongqi integration list           Capability matrix for Codex, DSH, OpenCode
-  tongqi integration render <codex|dsh|opencode> [--session <id>]
+  tongqi integration render <codex|dsh|opencode> [--mode http|stdio] [--session <id>]
   tongqi integration instructions   Shared project/harness instructions (pull-only, untrusted messages)
 
 EXIT CODES

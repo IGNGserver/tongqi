@@ -1360,8 +1360,8 @@ async function cmdIntegration(ctx: CliContext, opts: OptMap, args: string[]): Pr
   }
   if (sub === "render") {
     const id = rest[0] ?? optionalString(opts, "harness");
-    if (id === undefined) throw new UsageError("usage: tongqi integration render <codex|dsh|opencode> [--session <id>]");
-    const rendered = await renderIntegration(ctx, id, { sessionId: ctx.sessionOption });
+    if (id === undefined) throw new UsageError("usage: tongqi integration render <codex|dsh|opencode> [--mode http|stdio] [--session <id>]");
+    const rendered = await renderIntegration(ctx, id, { sessionId: ctx.sessionOption, mode: singleString(opts, "mode") });
     if (ctx.json) {
       outJson(ctx, rendered);
     } else {

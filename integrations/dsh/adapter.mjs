@@ -1,4 +1,3 @@
-// DSH adapter: Cordis config fragment for @deepseek-ai/dsh-mcp-client (stdio).
 // Never edits global DSH profiles or ~/.dsh configuration.
 
 function yamlString(value) {
@@ -13,7 +12,7 @@ export const metadata = {
   id: "dsh",
   harness: "DSH",
   supported: {
-    mcp: { transport: "stdio", configuredVia: "@deepseek-ai/dsh-mcp-client Cordis config entry" },
+    mcp: { transports: ["stdio", "http"], configuredVia: "@deepseek-ai/dsh-mcp-client Cordis config entry" },
     gitHooks: ["post-commit", "post-merge", "post-checkout"],
     automaticPushIntoConversation: false,
   },
@@ -21,41 +20,43 @@ export const metadata = {
 };
 
 export function render(input) {
-  const envLines = [
-    `      TONGQI_STATE_DIR: ${yamlString(input.stateDir)}`,
-    `      TONGQI_URL: ${yamlString(input.baseUrl)}`,
-  ];
-  if (input.sessionId !== undefined) {
-    envLines.push(`      TONGQI_SESSION: ${yamlString(input.sessionId)}`);
-  }
+  const http = input.mode === "http";
   const lines = [
-    "# Project/profile-owned Cordis item for this DSH session; merge it in user-managed config.",
-    "# Do not overwrite global ~/.dsh profiles automatically. The session token stays in the private state file.",
-    "# DSH scrubs TOKEN/KEY/SECRET/PASSWORD/DSH_* child env names; TONGQI_* values here are non-secret.",
-    ...(input.sessionId !== undefined
-      ? ["# This render embeds one session id; never reuse it for another conversation."]
-      : ["# TONGQI_SESSION is intentionally omitted: launch each conversation with its own session env."]),
     "- id: mcp-tongqi",
     "  name: '@deepseek-ai/dsh-mcp-client'",
     "  config:",
     "    serverName: tongqi",
-    "    transport: stdio",
-    `    command: ${yamlString(input.nodePath)}`,
-    `    args: ${yamlInlineValues([input.cliEntry, "mcp"])}`,
-    "    env:",
-    ...envLines,
-    "    startupTimeoutMs: 15000",
-    "",
   ];
+  if (http) {
+    lines.push(
+      "    transport: streamable-http",
+      `    url: ${yamlString(input.endpoint)}`,
+      "    expandTemplates: true",
+      "    headers:",
+      '      Authorization: "Bearer ${credential:TONGQI_TOKEN}"',
+    );
+  } else {
+    lines.push(
+      "    transport: stdio",
+      `    command: ${yamlString(input.command)}`,
+      `    args: ${yamlInlineValues(input.args)}`,
+      "    env:",
+      `      TONGQI_STATE_DIR: ${yamlString(input.stateDir)}`,
+      `      TONGQI_URL: ${yamlString(input.baseUrl)}`,
+    );
+    if (input.sessionId) lines.push(`      TONGQI_SESSION: ${yamlString(input.sessionId)}`);
+  }
+  lines.push("    startupTimeoutMs: 15000", "");
   return {
     ...metadata,
+    mode: input.mode,
     format: "yaml",
     target: "project/profile-owned Cordis config entry for @deepseek-ai/dsh-mcp-client",
     snippet: lines.join("\n"),
     capabilities: {
       mcp: {
         supported: true,
-        transport: "stdio",
+        transport: input.mode,
         pullOnly: true,
         note: "DSH exposes Tongqi tools under mcp__tongqi__* when the model calls them; no Hub event is injected into prompts.",
       },
@@ -69,15 +70,20 @@ export function render(input) {
         events: ["post-commit", "post-merge", "post-checkout"],
         note: "Installed with tongqi hooks install; reports failures without rewriting the commit.",
       },
-      sessionCredentials: "private state file selected by per-conversation TONGQI_SESSION; tokens never appear in config",
+      sessionCredentials: http
+        ? "Host resolves TONGQI_TOKEN at launch"
+        : "Private state file selected by TONGQI_SESSION",
     },
     nextSteps: [
-      "tongqi session open --device <device> --harness DSH (once per conversation)",
-      "Merge this fragment into the project/session DSH profile manually and launch with TONGQI_SESSION=<session id>",
-      "Install Git hooks with tongqi hooks install inside the task worktree",
+      "Open 使用设置 in the Tongqi Web UI and follow the setup for this project.",
+      http
+        ? "Provide TONGQI_TOKEN through the host environment before starting the harness."
+        : input.sessionId
+          ? "Use this pinned snippet for one conversation only. Run tongqi heartbeat --loop for that session."
+          : "Start one harness process per conversation with tongqi session run and a distinct TONGQI_SESSION.",
     ],
     notes: [
-      "Verified against the installed dsh-mcp-client config schema by inspection, not by launching the real DSH harness end to end.",
+      "For HTTP use dsh-credentials-local with no stored override for TONGQI_TOKEN.",
     ],
   };
 }
