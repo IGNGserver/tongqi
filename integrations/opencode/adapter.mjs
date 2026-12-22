@@ -1,11 +1,10 @@
-// OpenCode adapter: project-local opencode.json MCP local-server block.
 // This module returns a snippet; it never writes global OpenCode config.
 
 export const metadata = {
   id: "opencode",
   harness: "OpenCode",
   supported: {
-    mcp: { transport: "local stdio", configuredVia: "project opencode.json mcp block" },
+    mcp: { transports: ["stdio", "http"], configuredVia: "project opencode.json mcp block" },
     gitHooks: ["post-commit", "post-merge", "post-checkout"],
     automaticPushIntoConversation: false,
   },
@@ -13,24 +12,30 @@ export const metadata = {
 };
 
 export function render(input) {
-  const environment = {
-    TONGQI_STATE_DIR: input.stateDir,
-    TONGQI_URL: input.baseUrl,
-  };
-  if (input.sessionId !== undefined) environment.TONGQI_SESSION = input.sessionId;
+  const http = input.mode === "http";
+  const tongqi = http
+    ? {
+        type: "remote",
+        url: input.endpoint,
+        oauth: false,
+        headers: { Authorization: "Bearer {env:TONGQI_TOKEN}" },
+      }
+    : {
+        type: "local",
+        command: [input.command, ...input.args],
+        environment: {
+          TONGQI_STATE_DIR: input.stateDir,
+          TONGQI_URL: input.baseUrl,
+          TONGQI_SESSION: input.sessionId ?? "{env:TONGQI_SESSION}",
+        },
+      };
   const config = {
     $schema: "https://opencode.ai/config.json",
-    mcp: {
-      tongqi: {
-        type: "local",
-        command: [input.nodePath, input.cliEntry, "mcp"],
-        enabled: true,
-        environment,
-      },
-    },
+    mcp: { tongqi: { ...tongqi, enabled: true } },
   };
   return {
     ...metadata,
+    mode: input.mode,
     format: "json",
     target: "project opencode.json (mcp.tongqi block; project-local, not global config)",
     config,
@@ -38,7 +43,7 @@ export function render(input) {
     capabilities: {
       mcp: {
         supported: true,
-        transport: "local stdio",
+        transport: input.mode,
         pullOnly: true,
         note: "OpenCode invokes Tongqi MCP tools as tool calls; Hub events are not pushed into the conversation.",
       },
@@ -52,16 +57,21 @@ export function render(input) {
         events: ["post-commit", "post-merge", "post-checkout"],
         note: "Installed with tongqi hooks install; reports failures without rewriting the commit.",
       },
-      sessionCredentials: "private state file selected by per-conversation TONGQI_SESSION; tokens never appear in opencode.json",
+      sessionCredentials: http
+        ? "Host resolves TONGQI_TOKEN at launch"
+        : "Private state file selected by TONGQI_SESSION",
     },
     nextSteps: [
-      "tongqi session open --device <device> --harness OpenCode (once per conversation)",
-      "Merge the mcp.tongqi block into a project-local opencode.json and launch with TONGQI_SESSION=<session id>",
-      "Install Git hooks with tongqi hooks install inside the task worktree",
+      "Open 使用设置 in the Tongqi Web UI and follow the setup for this project.",
+      http
+        ? "Provide TONGQI_TOKEN through the host environment before starting the harness."
+        : input.sessionId
+          ? "Use this pinned snippet for one conversation only. Run tongqi heartbeat --loop for that session."
+          : "Start one harness process per conversation with tongqi session run and a distinct TONGQI_SESSION.",
     ],
     notes: [
-      "If one long-lived OpenCode server handles multiple conversations, do not share one tongqi MCP process/session; start separate harness processes or sessions with distinct TONGQI_SESSION values.",
-      "Real OpenCode launch with this block is not verified here; confirm schema support for the installed version.",
+      "Never share one OpenCode server across conversations. Restart with each new session.",
+      "If env substitution is unavailable or empty, use a separate pinned stdio config per conversation.",
     ],
   };
 }

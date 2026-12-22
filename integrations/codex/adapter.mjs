@@ -1,4 +1,3 @@
-// Codex adapter: project/session-owned MCP stdio config fragment and capability facts.
 // This module never writes ~/.codex or any global Harness configuration.
 
 function tomlString(value) {
@@ -20,7 +19,7 @@ export const metadata = {
   id: "codex",
   harness: "Codex",
   supported: {
-    mcp: { transport: "stdio", configuredVia: "Codex mcp_servers TOML fragment" },
+    mcp: { transports: ["stdio", "http"], configuredVia: "Codex mcp_servers TOML fragment" },
     gitHooks: ["post-commit", "post-merge", "post-checkout"],
     automaticPushIntoConversation: false,
   },
@@ -28,35 +27,33 @@ export const metadata = {
 };
 
 export function render(input) {
-  const env = {
-    TONGQI_STATE_DIR: input.stateDir,
-    TONGQI_URL: input.baseUrl,
-  };
-  if (input.sessionId !== undefined) env.TONGQI_SESSION = input.sessionId;
-  const lines = [
-    "# Per-session Tongqi MCP config fragment (merge into a project-owned CODEX_HOME config,",
-    "# or pass equivalent overrides; never edit global Codex config automatically).",
-    "# The bearer token stays in the private state file, never in this config or argv.",
-    ...(input.sessionId !== undefined
-      ? ["# This render embeds one session id; never reuse it for another conversation."]
-      : ["# TONGQI_SESSION is intentionally omitted: launch each conversation with its own session env."]),
-    "[mcp_servers.tongqi]",
-    `command = ${tomlString(input.nodePath)}`,
-    `args = ${tomlArray([input.cliEntry, "mcp"])}`,
-    `env = ${tomlInlineTable(env)}`,
-    ...(input.sessionId === undefined ? ['env_vars = ["TONGQI_SESSION"]'] : []),
-    "startup_timeout_sec = 15",
-    "",
-  ];
+  const http = input.mode === "http";
+  const lines = ["[mcp_servers.tongqi]"];
+  if (http) {
+    lines.push(`url = ${tomlString(input.endpoint)}`, 'bearer_token_env_var = "TONGQI_TOKEN"');
+  } else {
+    lines.push(
+      `command = ${tomlString(input.command)}`,
+      `args = ${tomlArray(input.args)}`,
+      `env = ${tomlInlineTable({
+        TONGQI_STATE_DIR: input.stateDir,
+        TONGQI_URL: input.baseUrl,
+        TONGQI_SESSION: input.sessionId,
+      })}`,
+    );
+    if (!input.sessionId) lines.push('env_vars = ["TONGQI_SESSION"]');
+  }
+  lines.push("startup_timeout_sec = 15", "");
   return {
     ...metadata,
+    mode: input.mode,
     format: "toml",
     target: "project-owned Codex config.toml (mcp_servers table)",
     snippet: lines.join("\n"),
     capabilities: {
       mcp: {
         supported: true,
-        transport: "stdio",
+        transport: input.mode,
         pullOnly: true,
         note: "Codex calls Tongqi MCP tools when it chooses. Hub updates/messages are not pushed into model context.",
       },
@@ -70,15 +67,20 @@ export function render(input) {
         events: ["post-commit", "post-merge", "post-checkout"],
         note: "Installed with tongqi hooks install; a failed hook is reported but cannot rewrite a commit.",
       },
-      sessionCredentials: "private state file selected by per-conversation TONGQI_SESSION; tokens never appear in config",
+      sessionCredentials: http
+        ? "Host resolves TONGQI_TOKEN at launch"
+        : "Private state file selected by TONGQI_SESSION",
     },
     nextSteps: [
-      "tongqi session open --device <device> --harness Codex (once per conversation)",
-      "Launch Codex with TONGQI_SESSION=<that session id> and this project-owned config fragment",
-      "Install Git hooks with tongqi hooks install inside the task worktree",
+      "Open 使用设置 in the Tongqi Web UI and follow the setup for this project.",
+      http
+        ? "Provide TONGQI_TOKEN through the host environment before starting the harness."
+        : input.sessionId
+          ? "Use this pinned snippet for one conversation only. Run tongqi heartbeat --loop for that session."
+          : "Start one harness process per conversation with tongqi session run and a distinct TONGQI_SESSION.",
     ],
     notes: [
-      "Real Codex CLI end-to-end launch is not verified here; config shape must be checked against the installed Codex version.",
+      "Use a separate project-owned CODEX_HOME for each conversation.",
     ],
   };
 }

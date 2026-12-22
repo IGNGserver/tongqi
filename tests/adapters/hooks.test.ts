@@ -251,5 +251,5 @@ test("managed hooks prefer PATH and preserve quoted arguments and checkout paths
     cwd: repo, env: { PATH: repo + ":/usr/bin:/bin", TONGQI_STATE_DIR: join(repo, ".git/tongqi") },
   });
   const { snippet } = rendered.json as { snippet: string };
-  assert.deepEqual(JSON.parse(snippet).mcp.tongqi.command, ["env", "tongqi", "mcp"]);
+  assert.deepEqual(JSON.parse(snippet).mcp.tongqi.command, ["tongqi", "mcp"]);
 });
