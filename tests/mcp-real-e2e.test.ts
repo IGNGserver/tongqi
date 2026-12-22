@@ -177,6 +177,6 @@ test("real CLI stdio forwards scoped reads and ACL errors, distinguishes revocat
   assert.ok(!readSessionCredential(stateDir, session.sessionId));
   assert.deepEqual(rejected.replies, [{
     jsonrpc: "2.0", id: 1,
-    error: { code: -32001, message: "UNAUTHENTICATED: HTTP 401; local session credential discarded" },
+    error: { code: -32001, message: "UNAUTHENTICATED: HTTP 401; local credential discarded; sign in again and run tongqi session open" },
   }]);
 });
