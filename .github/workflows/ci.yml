@@ -7,6 +7,7 @@ on:
       - "packages/**"
       - "integrations/**"
       - "tests/**"
+      - "tongqi-lite/**"
       - "package*.json"
       - "tsconfig.json"
       - "compose*.yaml"
@@ -40,6 +41,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run contract
       - run: npm test
+      - name: Verify tongqi-lite
+        working-directory: tongqi-lite
+        run: |
+          npm run build
+          npm test
+          npm run test:dist
       - run: npm ci && npm test
         working-directory: apps/web
       - name: Build a fresh stack and exercise the CLI, MCP, Git and browser
