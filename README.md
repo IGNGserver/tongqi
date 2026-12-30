@@ -6,6 +6,10 @@
 
 **当前状态** Web、核心、MySQL、CLI、Git 钩子和 MCP 桥已在隔离环境联调。已在两台开发机验证同一中枢的 Codex、DSH、OpenCode 本机接入，以及两个成员通过 MCP 争抢并交接同一条任务。测试未调用真实模型。人类仅用 GitHub 登录；站点提供 `public` 公开模式 / `approval` 审批模式 / `private` 纯私有三种访问模式与 `guest` 访客 / `user` 普通用户 / `hub_admin` 中枢管理员 / `owner` 站长四种角色，按仓库黑名单、白名单和 `min_role` 逐仓判定，并与 GitHub 实际协作权限对账；面板分为首页、使用设置、我的仓库、站点管理四区，MCP 令牌每次请求实时鉴权、无正缓存。原有 harness 的设备和会话认证保留。使用模拟 GitHub 验了登录、目录和撤权，真实托管端安装和投递尚待隔离验收。详见[项目范围](docs/project-scope.md)、[访问模式与仓库规则](docs/access-model.md)、[008 迁移与回滚手册](docs/access-model-runbook.md)、[客户端契约与样例](docs/v1.md)和[开发规范](AGENTS.md)。
 
+## 轻量纯插件版（无需部署）
+
+如果只需要同机多个 AI 助手共享改动范围，不需要 Web、数据库或 GitHub 登录，可以使用独立目录 [tongqi-lite](tongqi-lite/README.md)：零运行时依赖的 MCP stdio 插件，支持 Claude Code、Codex 和 DeepSeek Harness，协作状态写入当前项目的单个 JSON 文件。见其[安装与工具说明](tongqi-lite/README.md)。
+
 ## 按版本部署
 
 普通部署使用 GitHub Release 的同版本 Compose 包，直接拉取预构建且固定摘要的 Web/中枢镜像，无需 Git 或从 main 构建。按[版本部署及回滚](docs/release.md)创建私有环境文件并启动，再从 HTTPS 面板完成[首次安装](docs/github-login.md#首次安装)。向导验证部署者，在 GitHub 个人账号下注册本站 App，再通过 GitHub 登录核对注册人并绑定唯一站长，在向导第 4 步选择初始访问模式（公开/审批/纯私有）。组织仓库仍可安装此 App。已配置的实例继续使用原有 GitHub 登录。从 006/007 等更早版本升级到 008 时，请按[008 迁移与回滚手册](docs/access-model-runbook.md)完成预检、备份、对账、cutover 与回滚预案。
@@ -58,6 +62,8 @@ node apps/web/tests/install.mjs
 ```
 
 `npm run typecheck` 覆盖核心、CLI、适配器测试；`npm run contract` 只跑协议样例，无需数据库。`npm test` 自动创建一次性 MySQL 容器，走真实 HTTP、WebSocket 和 MCP 入口，结束后关闭容器，随后运行适配器 Mock 回归；`tests/access-migration.test.ts`、`tests/access-model.test.ts`、`tests/access-legacy.test.ts`、`tests/access-lifecycle.test.ts`、`tests/access-security.test.ts` 覆盖 008 回填/对账/cutover/回滚、仓库规则与退役墓碑、令牌吊销审计、MCP 令牌摘要与实时撤销、并发撤销及安全边界（`access-security` 含一个需 Docker 的 MySQL 并发用例），`tests/access-mcp.test.ts` 覆盖 MCP 令牌与实时撤销（内存适配器，无需 Docker）。前端 `npm --prefix apps/web test` 为类型检查加契约单测；`npm --prefix apps/web run build` 生成生产构建，`npm --prefix apps/web run test:e2e` 使用 Mock 中枢与构建后的 Web 在浏览器中覆盖四区面板、三种模式、四种角色、仓库判定优先级、零仓库空状态、`← 上一步`、浅色/深色与 375px 移动端。`node apps/web/tests/install.mjs` 不需要 Compose：它另起一次性 MySQL、真实 `apps/server` 与构建后的 Web，经本地 HTTPS 入口验证首次安装、上一步、模式选择、账号不符拒绝、重启恢复，以及审批/公开/私有模式、四种角色、黑白名单优先、站长唯一与转让、零仓库不跳登录和令牌不泄漏；设置 `TONGQI_EVIDENCE_DIR` 可保存合成截图。独立运行 `npm start` 需设置 DATABASE_URL 指向专用 MySQL 库，连接可通过 MYSQL_SOCKET、MYSQL_CA 或固定的 MYSQL_SERVER_PUBLIC_KEY 配置（也支持 `MYSQL_CA_FILE`、`MYSQL_SERVER_PUBLIC_KEY_FILE`）；TCP 外部连接必须配置校验 TLS 的 CA 或固定的服务器公钥。服务启动时执行迁移，默认监听 127.0.0.1 的 8787 端口。外部 MySQL 的完整配置和隔离验收脚本见[外部 MySQL 部署](docs/external-mysql.md)；008 升级、对账与回滚见[迁移与回滚手册](docs/access-model-runbook.md)。
+
+轻量纯插件版独立于主服务、MySQL 和 Docker，在 `tongqi-lite` 目录用 Node 24 运行 `npm run build && npm test && npm run test:dist` 即可验证三个宿主的构建产物；无需 `npm install`。
 
 ### 一次性全栈验收
 
